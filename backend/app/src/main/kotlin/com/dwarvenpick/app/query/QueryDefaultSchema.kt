@@ -14,10 +14,14 @@ internal class AppliedQueryDefaultSchema(
     var evictConnectionOnClose: Boolean = evictConnectionOnClose
         private set
 
+    var restoreFailure: Throwable? = null
+        private set
+
     override fun close() {
         runCatching { restore() }
             .onFailure {
                 evictConnectionOnClose = true
+                restoreFailure = it
             }
     }
 }

@@ -126,6 +126,7 @@ private data class QueryExecutionRecord(
     @Volatile var activeConnectionRequiresEviction: Boolean,
     @Volatile var activeConnection: Connection?,
     @Volatile var writeMayHaveRun: Boolean = false,
+    @Volatile var operationalCleanupFailed: Boolean = false,
     @Volatile var executionFuture: Future<*>?,
     val legacyCancelCheckGate: LegacyCancelCheckGate,
     val lifecycleLock: Any = Any(),
@@ -956,7 +957,15 @@ class QueryExecutionManager(
                     details = mapOf("executionId" to record.executionId),
                 )
             } else {
-                markFailed(record, sanitizeErrorMessage(ex.message ?: "Query execution failed."))
+                markFailed(
+                    record,
+                    sanitizeErrorMessage(ex.message ?: "Query execution failed."),
+                    if (ex is QueryInputException && !record.writeMayHaveRun && !record.operationalCleanupFailed) {
+                        "query_error"
+                    } else {
+                        "operational"
+                    },
+                )
                 auditExecution(
                     record = record,
                     type = "query.execute",
@@ -1042,6 +1051,7 @@ class QueryExecutionManager(
             executeScript(record, handle.connection, statement, statementSegments, cancelOnEarlyResultLimit)
         } finally {
             defaultSchemaScope.close()
+            defaultSchemaScope.restoreFailure?.let { recordConnectionCleanupFailure(record, "default schema restore", it) }
             if (defaultSchemaScope.evictConnectionOnClose) {
                 record.activeConnectionRequiresEviction = true
             }
@@ -1067,8 +1077,7 @@ class QueryExecutionManager(
                 }
                 connection.isReadOnly = originalReadOnly
             }.onFailure {
-                record.activeConnectionRequiresEviction = true
-                logger.warn("Could not reset PostgreSQL cursor connection for executionId={}", record.executionId, it)
+                recordConnectionCleanupFailure(record, "PostgreSQL cursor reset", it)
             }
         }
     }
@@ -1081,6 +1090,7 @@ class QueryExecutionManager(
         cancelOnEarlyResultLimit: Boolean,
     ) {
         val failures = mutableListOf<String>()
+        var onlyQueryErrors = true
         val originalAutoCommit = connection.autoCommit
         val transactionMode = record.scriptTransactionMode
 
@@ -1113,6 +1123,7 @@ class QueryExecutionManager(
                 } catch (ex: Throwable) {
                     val message = sanitizeErrorMessage(ex.message ?: "Statement failed.")
                     failures.add("Statement $statementNumber: $message")
+                    onlyQueryErrors = onlyQueryErrors && ex is QueryInputException
                     record.scriptStatements.add(
                         QueryScriptStatementSummary(
                             index = statementNumber,
@@ -1136,20 +1147,33 @@ class QueryExecutionManager(
             }
         } catch (ex: Throwable) {
             if (transactionMode == ScriptTransactionMode.TRANSACTION) {
-                runCatching { connection.rollback() }
+                runCatching { connection.rollback() }.onFailure {
+                    recordConnectionCleanupFailure(record, "script rollback", it)
+                }
             }
             throw ex
         } finally {
             if (transactionMode == ScriptTransactionMode.TRANSACTION) {
-                runCatching { connection.autoCommit = originalAutoCommit }
+                runCatching { connection.autoCommit = originalAutoCommit }.onFailure {
+                    recordConnectionCleanupFailure(record, "script auto-commit reset", it)
+                }
             }
         }
 
         if (failures.isNotEmpty()) {
-            throw RuntimeException(
-                "Script completed with ${failures.size} error(s). ${failures.first()}",
-            )
+            val message = "Script completed with ${failures.size} error(s). ${failures.first()}"
+            throw if (onlyQueryErrors) QueryInputException(message) else RuntimeException(message)
         }
+    }
+
+    private fun recordConnectionCleanupFailure(
+        record: QueryExecutionRecord,
+        operation: String,
+        exception: Throwable,
+    ) {
+        record.operationalCleanupFailed = true
+        record.activeConnectionRequiresEviction = true
+        logger.warn("Query connection cleanup failed operation={} executionId={}", operation, record.executionId, exception)
     }
 
     private fun executeStatementAndBuffer(
@@ -1177,7 +1201,7 @@ class QueryExecutionManager(
             record.writeMayHaveRun = true
         }
         if (!bufferResults) {
-            val hasResultSet = statement.execute(sql)
+            val hasResultSet = QueryFailureClassifier.execute(statement, sql, record.activeConnectionHandle?.spec?.engine)
             if (hasResultSet) {
                 runCatching { statement.resultSet?.close() }
             }
@@ -1188,7 +1212,7 @@ class QueryExecutionManager(
         record.resultLimitMessage = null
         clearBufferedResults(record)
 
-        val hasResultSet = statement.execute(sql)
+        val hasResultSet = QueryFailureClassifier.execute(statement, sql, record.activeConnectionHandle?.spec?.engine)
         if (!hasResultSet) {
             bufferUpdateCount(record, statement.updateCount)
             return
@@ -1650,6 +1674,7 @@ class QueryExecutionManager(
     private fun markFailed(
         record: QueryExecutionRecord,
         message: String,
+        failureKind: String = "operational",
     ) {
         synchronized(record.lifecycleLock) {
             if (record.status in terminalStatuses()) {
@@ -1666,7 +1691,7 @@ class QueryExecutionManager(
             syncHistoryOnly(record)
         }
         publishEvent(record, record.errorSummary ?: record.message)
-        recordExecutionOutcomeMetric(record, "failed")
+        recordExecutionOutcomeMetric(record, "failed", failureKind)
         logger.warn(
             "query_execution failed executionId={} actor={} datasourceId={} errorSummary={}",
             record.executionId,
@@ -1889,10 +1914,13 @@ class QueryExecutionManager(
     private fun recordExecutionOutcomeMetric(
         record: QueryExecutionRecord,
         outcome: String,
+        failureKind: String = "none",
     ) {
         meterRegistry
             .counter(
                 "dwarvenpick.query.execution.total",
+                "failure_kind",
+                failureKind,
                 "outcome",
                 outcome,
                 "datasourceId",
