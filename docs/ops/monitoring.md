@@ -40,7 +40,7 @@ If you use Prometheus Operator, create a `ServiceMonitor` that targets the backe
   - `dwarvenpick_query_remote_control_oldest_age_seconds{action="cancel|kill"}`
   - `dwarvenpick_query_remote_control_requests_total{action="cancel|kill"}`
   - `dwarvenpick_query_remote_control_latency_seconds{action="cancel|kill"}`
-  - `dwarvenpick_query_execution_total{outcome=...}`
+  - `dwarvenpick_query_execution_total{outcome=...,failure_kind="none|query_error|operational"}`
   - `dwarvenpick_query_duration_seconds{outcome=...}`
   - `dwarvenpick_query_cancel_total`
   - `dwarvenpick_query_timeout_total`
@@ -69,7 +69,7 @@ Keep `/actuator/prometheus` enabled for internal Prometheus scraping. Public exp
 ## Recommended alerts
 
 1. High query failure rate:
-   - Trigger: `increase(dwarvenpick_query_execution_total{outcome="failed"}[5m]) / increase(dwarvenpick_query_execution_total[5m]) > 0.2`
+   - Trigger: `sum(rate(dwarvenpick_query_execution_total{outcome="failed",failure_kind!="query_error"}[5m])) / clamp_min(sum(rate(dwarvenpick_query_execution_total{failure_kind!="query_error"}[5m])), 0.001) > 0.2`
 2. Query timeout burst:
    - Trigger: `increase(dwarvenpick_query_timeout_total[5m]) > 10`
 3. High queue pressure:
@@ -109,3 +109,27 @@ backend's first observation using database timestamps. The pending-age gauge is 
 signal because requests whose owner disappears can be recovered by the stale-execution reaper without a
 latency observation. The heartbeat alert uses `max_over_time` so the 120-second reaper cannot erase an
 observed warning breach before Prometheus evaluates it.
+
+### Query failure categories
+
+Completed executions retain their existing outcome and history. The execution
+counter adds the bounded `failure_kind` label: `none` for success/cancellation,
+`query_error` for confirmed user SQL syntax/type errors, and `operational` for
+all other failures. No SQL, error text, users or paths become metric labels.
+
+Classification applies only at the user JDBC statement execution boundary.
+Connection setup and application storage failures remain operational. The
+classifier uses a small allowlist of precise SQL states, MySQL/MariaDB syntax
+codes and StarRocks syntax/type diagnostics. Generic SQL state 42000 and the
+SQLSyntaxErrorException type are insufficient: they can also represent permission
+errors. Chained, unknown and ambiguous storage failures remain operational.
+Scripts continuing after errors are query errors only when every failed statement
+is classified that way. Potentially executed writes and failures during rollback/connection reset remain operational.
+
+Alert on `failure_kind!="query_error"`, not on equality to `operational`, so old
+replicas without the label and future classifications remain covered. Exclude
+query errors from the denominator and minimum-volume check too, to avoid masking
+operational failures with invalid SQL volume. Retain a minimum eligible volume
+and sustained threshold appropriate to the deployment. Existing unfiltered
+queries still count every execution. Counter estimates are not audit counts,
+particularly when label combinations first appear between scrapes.
