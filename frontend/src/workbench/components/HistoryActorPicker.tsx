@@ -1,12 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import SearchablePicker from './SearchablePicker';
 
+const sources = {
+    history: { noun: 'user', label: 'Filter by username', endpoint: '/api/queries/history/actors' },
+    audit: { noun: 'actor', label: 'Filter by actor', endpoint: '/api/admin/audit-events/actors' }
+} as const;
+
 type Props = {
+    source?: keyof typeof sources;
     value: string;
     onChange: (value: string) => void;
 };
 
-export default function HistoryActorPicker({ value, onChange }: Props) {
+export default function HistoryActorPicker({ source = 'history', value, onChange }: Props) {
+    const { noun, label, endpoint } = sources[source];
     const [actors, setActors] = useState<string[]>([]);
     const [statusMessage, setStatusMessage] = useState('');
     const activeRequest = useRef<AbortController | null>(null);
@@ -18,36 +25,36 @@ export default function HistoryActorPicker({ value, onChange }: Props) {
 
         const controller = new AbortController();
         activeRequest.current = controller;
-        setStatusMessage('Loading users…');
+        setStatusMessage(`Loading ${noun}s…`);
         try {
-            const response = await fetch('/api/queries/history/actors', {
+            const response = await fetch(endpoint, {
                 credentials: 'include',
                 signal: controller.signal
             });
-            if (!response.ok) throw new Error('Failed to load history users');
-            const usernames = (await response.json()) as string[];
+            if (!response.ok) throw new Error(`Failed to load ${noun}s`);
+            const names = (await response.json()) as string[];
             if (controller.signal.aborted) return;
 
-            setActors(usernames);
+            setActors(names);
             setStatusMessage('');
         } catch {
             if (!controller.signal.aborted) {
-                setStatusMessage('Could not load users. Reopen to retry.');
+                setStatusMessage(`Could not load ${noun}s. Reopen to retry.`);
             }
         } finally {
             activeRequest.current = null;
         }
     };
 
-    const usernames = value && !actors.includes(value) ? [...actors, value] : actors;
+    const names = value && !actors.includes(value) ? [...actors, value] : actors;
     return (
         <SearchablePicker
-            noun="user"
-            triggerLabel="Filter by username"
+            noun={noun}
+            triggerLabel={label}
             value={value}
             items={[
-                { value: '', label: 'All users' },
-                ...usernames.map((username) => ({ value: username, label: username }))
+                { value: '', label: `All ${noun}s` },
+                ...names.map((name) => ({ value: name, label: name }))
             ]}
             statusMessage={statusMessage}
             onOpen={() => void loadActors()}

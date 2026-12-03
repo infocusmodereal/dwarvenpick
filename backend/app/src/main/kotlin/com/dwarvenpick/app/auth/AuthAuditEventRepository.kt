@@ -66,6 +66,13 @@ class AuthAuditEventRepository(
             rowMapper,
         )
 
+    fun listActors(): List<String> =
+        namedParameterJdbcTemplate.jdbcOperations
+            .queryForList(
+                "SELECT DISTINCT actor FROM auth_audit_events WHERE TRIM(actor) <> '' ORDER BY actor",
+                String::class.java,
+            ).filterNotNull()
+
     fun query(
         type: String?,
         actor: String?,
@@ -73,6 +80,7 @@ class AuthAuditEventRepository(
         from: Instant?,
         to: Instant?,
         limit: Int,
+        actorExact: String? = null,
     ): List<AuthAuditEvent> {
         val parameters = MapSqlParameterSource()
         val predicates = mutableListOf<String>()
@@ -84,7 +92,10 @@ class AuthAuditEventRepository(
             predicates.add("LOWER(event_type) LIKE :eventType")
             parameters.addValue("eventType", "%$normalizedType%")
         }
-        if (actorFilter != null) {
+        if (!actorExact.isNullOrBlank()) {
+            predicates.add("actor = :actor")
+            parameters.addValue("actor", actorExact)
+        } else if (actorFilter != null) {
             predicates.add("LOWER(actor) LIKE :actor")
             parameters.addValue("actor", "%${actorFilter.lowercase()}%")
         }

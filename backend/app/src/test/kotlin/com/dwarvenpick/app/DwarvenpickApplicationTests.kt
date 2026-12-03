@@ -1,5 +1,6 @@
 package com.dwarvenpick.app
 
+import com.dwarvenpick.app.auth.AuthAuditEvent
 import com.dwarvenpick.app.auth.AuthAuditEventStore
 import com.dwarvenpick.app.auth.AuthProvider
 import com.dwarvenpick.app.auth.AuthenticatedUserPrincipal
@@ -340,6 +341,50 @@ class DwarvenpickApplicationTests {
         mockMvc
             .perform(get("/api/admin/groups").cookie(*analystSession))
             .andExpect(status().isForbidden)
+    }
+
+    @Test
+    fun `audit actor options require admin and support exact filtering`() {
+        val analystSession = loginLocalUser("analyst", "Analyst123!")
+        mockMvc
+            .perform(get("/api/admin/audit-events/actors").cookie(*analystSession))
+            .andExpect(status().isForbidden)
+
+        val adminSession = loginLocalUser("admin", "Admin1234!")
+        listOf("review_actor", "review_actor-extra").forEach { actor ->
+            authAuditEventStore.append(
+                AuthAuditEvent(
+                    type = "query.execute",
+                    actor = actor,
+                    outcome = "succeeded",
+                    ipAddress = null,
+                    details = emptyMap(),
+                ),
+            )
+        }
+
+        mockMvc
+            .perform(get("/api/admin/audit-events/actors").cookie(*adminSession))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$", hasItem("review_actor")))
+            .andExpect(jsonPath("$", hasItem("review_actor-extra")))
+
+        mockMvc
+            .perform(
+                get("/api/admin/audit-events")
+                    .cookie(*adminSession)
+                    .queryParam("actorExact", "review_actor"),
+            ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.length()").value(1))
+            .andExpect(jsonPath("$[0].actor").value("review_actor"))
+
+        mockMvc
+            .perform(
+                get("/api/admin/audit-events")
+                    .cookie(*adminSession)
+                    .queryParam("actor", "review_actor"),
+            ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.length()").value(2))
     }
 
     @Test

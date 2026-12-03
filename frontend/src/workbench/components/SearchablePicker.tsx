@@ -19,6 +19,7 @@ type Props = {
         | 'page size'
         | 'engine'
         | 'user'
+        | 'actor'
         | 'action'
         | 'outcome';
     searchable?: boolean;
@@ -59,6 +60,7 @@ export default function SearchablePicker({
         status: 'statuses',
         engine: 'engines',
         user: 'users',
+        actor: 'actors',
         action: 'actions',
         outcome: 'outcomes',
         'page size': 'page sizes'

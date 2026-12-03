@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import CompactPagination from '../components/CompactPagination';
+import HistoryActorPicker from '../components/HistoryActorPicker';
 import HistoryDetailsPanel from '../components/HistoryDetailsPanel';
 import {
     HistoryDateFilter,
@@ -171,15 +172,13 @@ export default function AuditEventsSection({
                         ...auditActionOptions.map((action) => ({ value: action, label: action }))
                     ]}
                 />
-                <label className="inspection-search audit-actor-filter">
-                    <input
-                        aria-label="Actor"
+                {!hidden && (
+                    <HistoryActorPicker
+                        source="audit"
                         value={auditActorFilter}
-                        onChange={(event) => onAuditActorFilterChange(event.target.value)}
-                        placeholder="Filter by actor"
-                        title="Actor name or regular expression, for example /^adm/i"
+                        onChange={onAuditActorFilterChange}
                     />
-                </label>
+                )}
                 <SearchablePicker
                     noun="outcome"
                     triggerLabel="Outcome"
