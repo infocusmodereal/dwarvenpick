@@ -7354,13 +7354,8 @@ select {
     min-width: 0;
 }
 
-.connection-name-cell img {
+.connection-name-cell .editor-connection-icon {
     flex-shrink: 0;
-    object-fit: contain;
-    padding: 3px;
-    border-radius: 0.35rem;
-    background: var(--vendor-badge-bg);
-    border: 1px solid var(--vendor-badge-border);
 }
 
 .connection-name-cell strong {
