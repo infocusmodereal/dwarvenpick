@@ -19,6 +19,7 @@ type Props = {
     onExplain?: () => void;
     onPlanPage?: (token: string, previousTokens: string[]) => void;
     capabilities?: QueryCapabilities;
+    getConnectionName?: (id: string) => string;
     canExport?: boolean;
     notice?: ReactNode;
 };
@@ -52,6 +53,7 @@ export default function QueryResultsSection({
     onExplain,
     onPlanPage,
     capabilities,
+    getConnectionName,
     canExport = true,
     notice
 }: Props) {
@@ -79,6 +81,11 @@ export default function QueryResultsSection({
     const plan =
         tab.planExecution ??
         (tab.lastRunKind === 'explain' || tab.lastRunKind === 'analyze' ? tab : undefined);
+    const displayedExecution = panel === 'plan' ? plan : tab;
+    const executionConnectionId = displayedExecution?.executionDatasourceId;
+    const executionConnection = executionConnectionId
+        ? (getConnectionName?.(executionConnectionId) ?? executionConnectionId)
+        : '';
     const planExecutionId = tab.planExecution?.executionId;
     useEffect(() => {
         if (planExecutionId !== undefined) setPanel('plan');
@@ -642,6 +649,13 @@ export default function QueryResultsSection({
                         </>
                     ) : (
                         <span>Run a query to see results</span>
+                    )}
+                    {executionConnection && (
+                        <span aria-label="Execution connection">
+                            {executionConnection}
+                            {displayedExecution?.credentialProfile &&
+                                ` · ${displayedExecution.credentialProfile}`}
+                        </span>
                     )}
                 </div>
                 {panel === 'results' &&

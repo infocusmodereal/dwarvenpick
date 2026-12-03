@@ -8,6 +8,7 @@ import {
 } from '../workbench/useHistoryAuditFilters';
 import { useControlPlaneState } from '../workbench/useControlPlaneState';
 import { hydrateStoredWorkspaceTabs, toPersistentTab } from '../workbench/useWorkspaceTabs';
+import { readWorkspaceDrafts, writeWorkspaceDrafts } from '../workbench/workspaceDraftStorage';
 import type {
     AuditEventResponse,
     CatalogDatasourceResponse,
@@ -47,7 +48,26 @@ const auditEvent = (type: string, outcome: string, timestamp: string): AuditEven
 });
 
 describe('workspace hooks helpers', () => {
-    it('hydrates tabs with permitted datasource fallback and runtime-only query fields reset', () => {
+    it('restores draft SQL only for the authenticated account in the same tab session', () => {
+        const original = {
+            activeTabId: 'draft',
+            tabs: [
+                {
+                    id: 'draft',
+                    title: 'Draft',
+                    datasourceId: 'connection-a',
+                    schema: 'public',
+                    queryText: 'select 1'
+                }
+            ]
+        };
+        writeWorkspaceDrafts('account-a', original);
+        expect(readWorkspaceDrafts('account-a')).toEqual(original);
+        expect(readWorkspaceDrafts('account-b')).toBeNull();
+        expect(readWorkspaceDrafts('account-a')).toBeNull();
+    });
+
+    it('disconnects a restored tab when its connection is unavailable and keeps the SQL', () => {
         const storedTab = {
             id: 'tab-1',
             title: 'Saved',
@@ -66,8 +86,8 @@ describe('workspace hooks helpers', () => {
 
         expect(hydrated.activeTabId).toBe('tab-1');
         expect(hydrated.tabs[0]).toMatchObject({
-            datasourceId: 'starrocks-prod-adhoc',
-            schema: 'Viper2',
+            datasourceId: '',
+            schema: '',
             queryText: 'select * from adUnits',
             isExecuting: false,
             executionId: '',

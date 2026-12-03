@@ -1,4 +1,5 @@
 export type CurrentUserResponse = {
+    userId?: string | null;
     username: string;
     displayName: string;
     email?: string;

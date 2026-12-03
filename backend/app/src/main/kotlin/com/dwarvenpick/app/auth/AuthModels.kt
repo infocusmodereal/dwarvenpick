@@ -73,6 +73,7 @@ data class CurrentUserResponse(
     val provider: String,
     val roles: Set<String>,
     val groups: Set<String>,
+    val userId: String? = null,
 )
 
 data class PasswordResetResponse(

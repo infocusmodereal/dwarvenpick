@@ -64,6 +64,11 @@ The backend exposes enabled methods via:
 
 `dwarvenpick` uses server-side HTTP sessions (`JSESSIONID`) with an HTTP-only cookie.
 
+Workbench SQL drafts stay in memory by default. Use **Keep drafts until tab closes** in the
+account menu to retain unsaved editor tabs across reloads in the current browser tab. Drafts
+are scoped to the signed-in account and cleared when signing out. Use Scripts to save
+queries across browser sessions. Legacy browsers' shared draft storage is removed on startup.
+
 Sessions are JDBC-backed via Spring Session (`spring-session-jdbc`).
 
 If you run with the default embedded H2 metadata DB, a backend redeploy/restart may still invalidate active logins

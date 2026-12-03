@@ -121,6 +121,7 @@ import { useSqlAutocomplete } from '../workbench/useSqlAutocomplete';
 import { useHistoryEntryActions } from '../workbench/useHistoryEntryActions';
 import { useQueryResultsWorkflow } from '../workbench/useQueryResultsWorkflow';
 import { buildWorkspaceTab, useWorkspaceTabs } from '../workbench/useWorkspaceTabs';
+import { clearWorkspaceDrafts } from '../workbench/workspaceDraftStorage';
 import {
     ExplorerIcon,
     ExplorerRefreshIcon,
@@ -379,6 +380,7 @@ export default function WorkspacePage() {
     const { theme, toggleTheme } = useTheme();
 
     const [currentUser, setCurrentUser] = useState<CurrentUserResponse | null>(null);
+    const [logoutError, setLogoutError] = useState('');
     const [appVersion, setAppVersion] = useState('unknown');
     const [authMethods, setAuthMethods] = useState<string[]>([]);
     const [visibleDatasources, setVisibleDatasources] = useState<CatalogDatasourceResponse[]>([]);
@@ -388,6 +390,8 @@ export default function WorkspacePage() {
         activeTab,
         activeTabId,
         hydrateWorkspaceTabs,
+        rememberDrafts,
+        setRememberDrafts,
         setActiveTabId,
         setWorkspaceTabs,
         tabsHydrated,
@@ -1967,6 +1971,7 @@ export default function WorkspacePage() {
                 });
 
                 if (meResponse.status === 401) {
+                    clearWorkspaceDrafts();
                     navigate('/login', { replace: true });
                     return;
                 }
@@ -2003,7 +2008,7 @@ export default function WorkspacePage() {
                 setAppVersion(versionPayload?.version ?? 'unknown');
                 setAuthMethods(enabledMethods);
                 setVisibleDatasources(datasources);
-                hydrateWorkspaceTabs(datasources);
+                hydrateWorkspaceTabs(datasources, me.userId);
 
                 if (me.roles.includes('SYSTEM_ADMIN')) {
                     await loadAdminData(active, enabledMethods.includes('local'));
@@ -2256,21 +2261,24 @@ export default function WorkspacePage() {
     }, []);
 
     const handleLogout = useCallback(async () => {
+        clearWorkspaceDrafts();
+        setRememberDrafts(false);
+        setLogoutError('');
         try {
             const csrfToken = await fetchCsrfToken();
-            await fetch('/api/auth/logout', {
+            const response = await fetch('/api/auth/logout', {
                 method: 'POST',
                 credentials: 'include',
                 headers: {
                     [csrfToken.headerName]: csrfToken.token
                 }
             });
-        } catch {
-            // Best effort logout. Client redirect still clears app session state.
-        } finally {
+            if (!response.ok && response.status !== 401) throw new Error('Logout failed');
             navigate('/login', { replace: true });
+        } catch {
+            setLogoutError('Could not confirm logout. Try again.');
         }
-    }, [fetchCsrfToken, navigate]);
+    }, [fetchCsrfToken, navigate, setRememberDrafts]);
 
     const loadObjectInspector = useCallback(
         async (
@@ -4575,6 +4583,7 @@ export default function WorkspacePage() {
             datasourceId: nextDatasourceId,
             schema: '',
             requestedCredentialProfile: '',
+            queryJustification: '',
             statusMessage: `Connection context set to ${nextDatasourceId}.`,
             errorMessage: ''
         }));
@@ -6284,13 +6293,23 @@ export default function WorkspacePage() {
                                             </span>
                                             {theme === 'dark' ? 'Light mode' : 'Dark mode'}
                                         </button>
+                                        {currentUser.userId ? (
+                                            <button
+                                                type="button"
+                                                className="workspace-left-user-menu-action"
+                                                aria-pressed={rememberDrafts}
+                                                onClick={() => setRememberDrafts(!rememberDrafts)}
+                                            >
+                                                {rememberDrafts
+                                                    ? 'Forget drafts on reload'
+                                                    : 'Keep drafts until tab closes'}
+                                            </button>
+                                        ) : null}
+                                        {logoutError && <p role="alert">{logoutError}</p>}
                                         <button
                                             type="button"
                                             className="danger-button"
-                                            onClick={() => {
-                                                setLeftRailUserMenuOpen(false);
-                                                void handleLogout();
-                                            }}
+                                            onClick={() => void handleLogout()}
                                         >
                                             Logout
                                         </button>
@@ -6492,7 +6511,8 @@ export default function WorkspacePage() {
                                             }
                                             updateWorkspaceTab(activeTab.id, (currentTab) => ({
                                                 ...currentTab,
-                                                requestedCredentialProfile: credentialProfile
+                                                requestedCredentialProfile: credentialProfile,
+                                                queryJustification: ''
                                             }));
                                         }}
                                         onJustificationChange={(queryJustification) => {
@@ -7106,6 +7126,11 @@ export default function WorkspacePage() {
                                             setResultsExpanded((current) => !current)
                                         }
                                         capabilities={executionCapabilities}
+                                        getConnectionName={(id) =>
+                                            visibleDatasources.find(
+                                                (datasource) => datasource.id === id
+                                            )?.name ?? id
+                                        }
                                         canExport={canExportLoadedResults(
                                             activeTab,
                                             visibleDatasources

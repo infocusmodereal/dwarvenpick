@@ -485,6 +485,7 @@ class AuthController(
             provider = provider.name.lowercase(),
             roles = roles,
             groups = groups,
+            userId = userId,
         )
 
     private fun recordAuthAttempt(

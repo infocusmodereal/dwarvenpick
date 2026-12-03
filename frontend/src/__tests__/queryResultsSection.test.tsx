@@ -50,6 +50,24 @@ const resultTab = {
 const copy = () => vi.fn().mockResolvedValue(undefined);
 
 describe('QueryResultsSection', () => {
+    it('labels the result with the connection and profile that executed it', () => {
+        render(
+            <QueryResultsSection
+                tab={{
+                    ...resultTab,
+                    datasourceId: 'editor-destination',
+                    executionDatasourceId: 'original-connection',
+                    credentialProfile: 'read-only'
+                }}
+                view={view()}
+                onCopyCell={copy()}
+            />
+        );
+        expect(screen.getByLabelText('Execution connection')).toHaveTextContent(
+            'original-connection · read-only'
+        );
+    });
+
     it('keeps the initial view minimal and restores controls for an executed empty result', () => {
         const workflow = view({
             loadedRows: [],
