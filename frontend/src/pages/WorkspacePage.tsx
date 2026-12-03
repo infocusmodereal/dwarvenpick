@@ -3925,38 +3925,45 @@ export default function WorkspacePage() {
         ]
     );
 
-    const handleStartCreateResource = useCallback(() => {
-        setResourceError('');
-        resetResourceEditor();
-        setResourceEditorMode('create');
-        setActiveSection('resources');
-    }, [resetResourceEditor]);
+    const handleStartCreateResource = useCallback(
+        (folderPath: string) => {
+            setResourceError('');
+            resetResourceEditor();
+            setResourceFormState({ ...buildBlankResourceForm(), folderPath });
+            setResourceEditorMode('create');
+            setActiveSection('resources');
+        },
+        [resetResourceEditor]
+    );
 
-    const handleSeedResourceFromActiveTab = useCallback(() => {
-        if (!activeTab) {
-            setResourceError('Open a query tab first so we can seed the script.');
-            return;
-        }
+    const handleSeedResourceFromActiveTab = useCallback(
+        (folderPath?: string) => {
+            if (!activeTab) {
+                setResourceError('Open a query tab first so we can seed the script.');
+                return;
+            }
 
-        setResourceError('');
-        setEditingResourceId('');
-        setResourceEditorMode('create');
-        setResourceFormSourceTabId(activeTab.id);
-        setResourceFormState({
-            title: buildSafeResourceTitle(
-                activeTab.resourceTitle?.trim() || activeTab.title.trim(),
-                'script'
-            ),
-            sql: activeTab.queryText,
-            scope: activeTab.resourceScope ?? 'PRIVATE',
-            groupId: activeTab.resourceGroupId ?? '',
-            folderPath: activeTab.resourceFolderPath ?? '',
-            datasourceId: activeTab.datasourceId,
-            tagsInput: formatResourceTagsInput(activeTab.resourceTags ?? []),
-            allowGroupEdit: activeTab.resourceAllowGroupEdit ?? false
-        });
-        setActiveSection('resources');
-    }, [activeTab]);
+            setResourceError('');
+            setEditingResourceId('');
+            setResourceEditorMode('create');
+            setResourceFormSourceTabId(activeTab.id);
+            setResourceFormState({
+                title: buildSafeResourceTitle(
+                    activeTab.resourceTitle?.trim() || activeTab.title.trim(),
+                    'script'
+                ),
+                sql: activeTab.queryText,
+                scope: activeTab.resourceScope ?? 'PRIVATE',
+                groupId: activeTab.resourceGroupId ?? '',
+                folderPath: folderPath ?? activeTab.resourceFolderPath ?? '',
+                datasourceId: activeTab.datasourceId,
+                tagsInput: formatResourceTagsInput(activeTab.resourceTags ?? []),
+                allowGroupEdit: activeTab.resourceAllowGroupEdit ?? false
+            });
+            setActiveSection('resources');
+        },
+        [activeTab]
+    );
 
     const handleSaveResourceDraftFromEditor = useCallback(() => {
         if (!activeTab) {
