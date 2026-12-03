@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -313,6 +313,27 @@ test('streamResults rejects cleanly when an output file cannot be opened', async
       () => streamResults(client, 'exec-bad-output', { pageSize: 1, format: 'csv', outputPath }, recordingStreams([])),
       /ENOENT|no such file/i,
     );
+  } finally {
+    await rm(directory, { force: true, recursive: true });
+  }
+});
+
+test('streamResults leaves existing non-regular destinations intact', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'dwarvenpick-cli-output-'));
+  const target = join(directory, 'target.csv');
+  const link = join(directory, 'output.csv');
+  const calls = [];
+  const client = pagedClient(calls, []);
+  try {
+    await writeFile(target, 'existing output');
+    await symlink(target, link);
+    await assert.rejects(
+      () => streamResults(client, 'exec-link', { pageSize: 1, format: 'csv', outputPath: link }, recordingStreams([])),
+      /Output path must be a regular file/,
+    );
+    assert.equal(await readlink(link), target);
+    assert.equal(await readFile(target, 'utf8'), 'existing output');
+    assert.deepEqual(calls, []);
   } finally {
     await rm(directory, { force: true, recursive: true });
   }

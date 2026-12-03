@@ -274,6 +274,7 @@ describe('QueryResultsSection', () => {
         const plan = {
             ...resultTab,
             executionId: 'plan',
+            executionDatasourceId: 'plan-connection',
             lastRunKind: 'explain' as const,
             resultRows: [['Seq Scan on orders']],
             rowCount: 16
@@ -290,6 +291,8 @@ describe('QueryResultsSection', () => {
             'true'
         );
         expect(screen.getByText('Seq Scan on orders')).toBeInTheDocument();
+        expect(screen.getByLabelText('Execution connection')).toHaveTextContent('plan-connection');
+        expect(screen.getByLabelText('Returned rows')).toHaveTextContent('16');
         fireEvent.click(screen.getByRole('tab', { name: 'Results' }));
         expect(screen.getByText('alpha')).toBeInTheDocument();
         expect(screen.queryByText('Seq Scan on orders')).not.toBeInTheDocument();
@@ -312,6 +315,7 @@ describe('QueryResultsSection', () => {
             />
         );
         expect(screen.getByRole('alert')).toHaveTextContent('Explain failed');
+        expect(screen.getByLabelText('Failed')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('tab', { name: 'Results' }));
         expect(screen.getByText('alpha')).toBeInTheDocument();
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
