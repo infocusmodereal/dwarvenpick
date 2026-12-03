@@ -28,7 +28,7 @@ const historyEntry = (
 
 describe('query history execution context', () => {
     it('restores schema, profile, and justification for the original datasource', () => {
-        const { tab, datasourceFallback } = buildHistoryWorkspaceTab(
+        const { tab, datasourceUnavailable } = buildHistoryWorkspaceTab(
             historyEntry(),
             'starrocks-dev-adhoc',
             ['read-only'],
@@ -36,7 +36,7 @@ describe('query history execution context', () => {
             'select * from adUnits limit 50'
         );
 
-        expect(datasourceFallback).toBe(false);
+        expect(datasourceUnavailable).toBe(false);
         expect(tab).toMatchObject({
             datasourceId: 'starrocks-dev-adhoc',
             schema: 'Viper2',
@@ -59,19 +59,19 @@ describe('query history execution context', () => {
     });
 
     it('clears datasource-specific context when the historical datasource is unavailable', () => {
-        const { tab, datasourceFallback } = buildHistoryWorkspaceTab(
+        const { tab, datasourceUnavailable } = buildHistoryWorkspaceTab(
             historyEntry(),
-            'trino-warehouse',
-            ['read-only'],
+            '',
+            [],
             'History 2',
             'select * from adUnits limit 50'
         );
 
-        expect(datasourceFallback).toBe(true);
-        expect(tab.datasourceId).toBe('trino-warehouse');
+        expect(datasourceUnavailable).toBe(true);
+        expect(tab.datasourceId).toBe('');
         expect(tab.schema).toBe('');
         expect(tab.requestedCredentialProfile).toBe('');
-        expect(tab.queryJustification).toBe('approved investigation');
+        expect(tab.queryJustification).toBe('');
     });
 
     it('keeps legacy history entries without a default schema reusable', () => {
@@ -98,5 +98,6 @@ describe('query history execution context', () => {
 
         expect(tab.schema).toBe('Viper2');
         expect(tab.requestedCredentialProfile).toBe('');
+        expect(tab.queryJustification).toBe('');
     });
 });

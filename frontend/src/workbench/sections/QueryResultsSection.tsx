@@ -43,6 +43,94 @@ const formatCount = (value: number) => value.toLocaleString();
 const countLabel = (value: number, noun: string) =>
     `${formatCount(value)} ${noun}${value === 1 ? '' : 's'}`;
 
+function ExecutionSummary({
+    execution,
+    connection
+}: {
+    execution: WorkspaceTab;
+    connection: string;
+}) {
+    const updateCount =
+        execution.resultColumns.length === 1 && execution.resultColumns[0].updateCount === true;
+    const affectedRows = updateCount ? Number(execution.resultRows[0]?.[0] ?? NaN) : NaN;
+    const hasTable = execution.resultColumns.length > 0 && !updateCount;
+    const completed = execution.executionStatus === 'SUCCEEDED';
+    const warning =
+        ['CANCELED', 'CANCELLED', 'TIMED_OUT'].includes(execution.executionStatus) ||
+        execution.rowLimitReached;
+    const failed = execution.executionStatus === 'FAILED' || !!execution.errorMessage;
+    const duration =
+        execution.startedAt && execution.completedAt
+            ? formatExecutionDuration(execution.startedAt, execution.completedAt)
+            : '';
+
+    return (
+        <div className="result-execution-summary" role="status">
+            {execution.executionId || execution.isExecuting || failed ? (
+                <>
+                    <span
+                        className={`execution-state ${failed ? 'is-error' : warning ? 'is-warning' : execution.isExecuting ? 'is-running' : 'is-success'}`}
+                        title={execution.isExecuting ? 'Running' : execution.executionStatus}
+                        aria-label={
+                            execution.isExecuting
+                                ? 'Running'
+                                : failed
+                                  ? 'Failed'
+                                  : warning
+                                    ? execution.rowLimitReached
+                                        ? 'Partial: query row limit reached'
+                                        : execution.executionStatus
+                                    : 'Succeeded'
+                        }
+                    >
+                        {execution.isExecuting ? (
+                            <span className="execution-spinner" />
+                        ) : failed ? (
+                            '×'
+                        ) : warning ? (
+                            '!'
+                        ) : (
+                            '✓'
+                        )}
+                    </span>
+                    {execution.isExecuting ? (
+                        <span>{execution.executionStatus === 'QUEUED' ? 'Queued' : 'Running'}</span>
+                    ) : failed ? (
+                        <span>Failed</span>
+                    ) : warning && !completed ? (
+                        <span>{execution.executionStatus.toLowerCase().replaceAll('_', ' ')}</span>
+                    ) : hasTable ? (
+                        <span aria-label="Returned rows">
+                            {countLabel(execution.rowCount, 'row')}
+                        </span>
+                    ) : (
+                        <span>
+                            {Number.isFinite(affectedRows) && affectedRows >= 0
+                                ? countLabel(affectedRows, 'affected row')
+                                : 'Succeeded'}
+                        </span>
+                    )}
+                    {duration && <span>{duration}</span>}
+                    {hasTable && <span>{countLabel(execution.columnCount, 'column')}</span>}
+                    {execution.maxRowsPerQuery > 0 && (
+                        <span title="Query limit: maximum rows this execution can return">
+                            Limit {formatCount(execution.maxRowsPerQuery)}
+                        </span>
+                    )}
+                </>
+            ) : (
+                <span>Run a query to see results</span>
+            )}
+            {connection && (
+                <span aria-label="Execution connection">
+                    {connection}
+                    {execution.credentialProfile && ` · ${execution.credentialProfile}`}
+                </span>
+            )}
+        </div>
+    );
+}
+
 export default function QueryResultsSection({
     onCopyCell,
     tab,
@@ -92,12 +180,8 @@ export default function QueryResultsSection({
         if (planExecutionId !== undefined) setPanel('plan');
     }, [planExecutionId]);
     const updateCount = tab.resultColumns.length === 1 && tab.resultColumns[0].updateCount === true;
-    const affectedRows =
-        updateCount && tab.resultRows[0]?.[0] !== null ? Number(tab.resultRows[0]?.[0]) : NaN;
     const hasTable = tab.resultColumns.length > 0 && !updateCount;
     const completed = tab.executionStatus === 'SUCCEEDED';
-    const warning =
-        ['CANCELED', 'CANCELLED', 'TIMED_OUT'].includes(tab.executionStatus) || tab.rowLimitReached;
     const failed = tab.executionStatus === 'FAILED' || !!tab.errorMessage;
     const isEmpty =
         !tab.executionId &&
@@ -106,10 +190,6 @@ export default function QueryResultsSection({
         !completed &&
         !tab.resultColumns.length &&
         !plan;
-    const duration =
-        tab.startedAt && tab.completedAt
-            ? formatExecutionDuration(tab.startedAt, tab.completedAt)
-            : '';
     const columns = tab.resultColumns
         .map((column, index) => ({ ...column, index }))
         .filter((column) => !hidden.includes(column.index));
@@ -601,74 +681,12 @@ export default function QueryResultsSection({
                 </div>
             </div>
             <div className="result-meta-row">
-                <div className="result-execution-summary" role="status">
-                    {tab.executionId || tab.isExecuting || failed ? (
-                        <>
-                            <span
-                                className={`execution-state ${failed ? 'is-error' : warning ? 'is-warning' : tab.isExecuting ? 'is-running' : 'is-success'}`}
-                                title={tab.isExecuting ? 'Running' : tab.executionStatus}
-                                aria-label={
-                                    tab.isExecuting
-                                        ? 'Running'
-                                        : failed
-                                          ? 'Failed'
-                                          : warning
-                                            ? tab.rowLimitReached
-                                                ? 'Partial: query row limit reached'
-                                                : tab.executionStatus
-                                            : 'Succeeded'
-                                }
-                            >
-                                {tab.isExecuting ? (
-                                    <span className="execution-spinner" />
-                                ) : failed ? (
-                                    '×'
-                                ) : warning ? (
-                                    '!'
-                                ) : (
-                                    '✓'
-                                )}
-                            </span>
-                            {tab.isExecuting ? (
-                                <span>
-                                    {tab.executionStatus === 'QUEUED' ? 'Queued' : 'Running'}
-                                </span>
-                            ) : failed ? (
-                                <span>Failed</span>
-                            ) : warning && !completed ? (
-                                <span>
-                                    {tab.executionStatus.toLowerCase().replaceAll('_', ' ')}
-                                </span>
-                            ) : hasTable ? (
-                                <span aria-label="Returned rows">
-                                    {countLabel(tab.rowCount, 'row')}
-                                </span>
-                            ) : (
-                                <span>
-                                    {Number.isFinite(affectedRows) && affectedRows >= 0
-                                        ? countLabel(affectedRows, 'affected row')
-                                        : 'Succeeded'}
-                                </span>
-                            )}
-                            {duration && <span>{duration}</span>}
-                            {hasTable && <span>{countLabel(tab.columnCount, 'column')}</span>}
-                            {tab.maxRowsPerQuery > 0 && (
-                                <span title="Query limit: maximum rows this execution can return">
-                                    Limit {formatCount(tab.maxRowsPerQuery)}
-                                </span>
-                            )}
-                        </>
-                    ) : (
-                        <span>Run a query to see results</span>
-                    )}
-                    {executionConnection && (
-                        <span aria-label="Execution connection">
-                            {executionConnection}
-                            {displayedExecution?.credentialProfile &&
-                                ` · ${displayedExecution.credentialProfile}`}
-                        </span>
-                    )}
-                </div>
+                {displayedExecution && (
+                    <ExecutionSummary
+                        execution={displayedExecution}
+                        connection={executionConnection}
+                    />
+                )}
                 {panel === 'results' &&
                     hasTable &&
                     (hasOtherPages || tab.rowCount > pageSizes[0]) && (
@@ -718,17 +736,18 @@ export default function QueryResultsSection({
                         </div>
                     )}
             </div>
-            {tab.errorMessage && (
+            {panel !== 'plan' && tab.errorMessage && (
                 <div className="result-error" role="alert">
                     {tab.errorMessage}
                 </div>
             )}
-            {tab.rowLimitReached && (
+            {displayedExecution?.rowLimitReached && (
                 <div className="result-warning">
                     Query row limit reached. These results may be partial.
                 </div>
             )}
-            {tab.executionId &&
+            {panel !== 'plan' &&
+                tab.executionId &&
                 !tab.isExecuting &&
                 tab.statusMessage &&
                 !tab.errorMessage &&
