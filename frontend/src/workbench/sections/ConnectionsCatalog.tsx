@@ -154,14 +154,14 @@ export default function ConnectionsCatalog({
                                             <tr key={connection.id}>
                                                 <td>
                                                     <div className="connection-name-cell">
-                                                        <img
-                                                            src={resolveDatasourceIcon(
-                                                                connection.engine
-                                                            )}
-                                                            alt=""
-                                                            width={26}
-                                                            height={26}
-                                                        />
+                                                        <span className="editor-connection-icon">
+                                                            <img
+                                                                src={resolveDatasourceIcon(
+                                                                    connection.engine
+                                                                )}
+                                                                alt=""
+                                                            />
+                                                        </span>
                                                         <div>
                                                             <strong
                                                                 className="history-cell-text"
