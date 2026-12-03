@@ -322,7 +322,7 @@ class QueryController(
             ResponseEntity
                 .ok()
                 .contentType(MediaType.parseMediaType("text/csv"))
-                .header("X-Dwarvenpick-Csv-Mode", if (spreadsheet) "spreadsheet" else "raw")
+                .header(QueryCsvWriter.MODE_HEADER, QueryCsvWriter.mode(spreadsheet))
                 .header("Content-Disposition", "attachment; filename=\"query-$executionId.csv\"")
                 .body(responseBody)
         } catch (ex: QueryExecutionNotFoundException) {

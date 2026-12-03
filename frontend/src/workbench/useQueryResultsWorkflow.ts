@@ -4,13 +4,13 @@ import {
     buildCsvExportUrl,
     buildResultPageUrl,
     csvExportAvailability,
-    csvExportFileName,
     nextResultPageRequest,
     previousResultPageRequest
 } from './queryResults';
 import type { QueryResultsResponse, ResultSortState, WorkspaceTab } from './types';
 import { updateExecutionForId } from './queryExecutionState';
 import { compareResultValues } from './utils';
+import { downloadServerCsv } from './csvDownload';
 
 type UpdateWorkspaceTab = (
     tabId: string,
@@ -313,39 +313,16 @@ export const useQueryResultsWorkflow = ({
 
             setExportingCsv(true);
             try {
-                const response = await fetch(
-                    buildCsvExportUrl(activeTab.executionId, exportIncludeHeaders, spreadsheet),
-                    {
-                        method: 'GET',
-                        credentials: 'include'
-                    }
-                );
-                if (!response.ok) {
-                    throw new Error(await readFriendlyError(response));
-                }
-
-                if (
-                    spreadsheet &&
-                    response.headers.get('X-Dwarvenpick-Csv-Mode') !== 'spreadsheet'
-                ) {
-                    throw new Error(
-                        'Spreadsheet CSV is unavailable on this backend. Try again after the upgrade.'
-                    );
-                }
-                const blob = await response.blob();
-                const fallbackName = `query-${activeTab.executionId}.csv`;
-                const fileName = csvExportFileName(
-                    response.headers.get('Content-Disposition'),
-                    fallbackName
-                );
-                const objectUrl = window.URL.createObjectURL(blob);
-                const anchor = document.createElement('a');
-                anchor.href = objectUrl;
-                anchor.download = fileName;
-                document.body.appendChild(anchor);
-                anchor.click();
-                anchor.remove();
-                window.URL.revokeObjectURL(objectUrl);
+                const fileName = await downloadServerCsv({
+                    url: buildCsvExportUrl(
+                        activeTab.executionId,
+                        exportIncludeHeaders,
+                        spreadsheet
+                    ),
+                    fallbackName: `query-${activeTab.executionId}.csv`,
+                    spreadsheet,
+                    readFriendlyError
+                });
                 onFeedback(`CSV export downloaded: ${fileName}`, 'success');
                 setShowExportMenu(false);
             } catch (error) {

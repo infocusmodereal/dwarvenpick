@@ -468,6 +468,66 @@ describe('useQueryResultsWorkflow', () => {
         expect(result.current.view.exportingCsv).toBe(false);
     });
 
+    it('confirms both CSV modes and cancels streams that disagree with the requested format', async () => {
+        const activeTab = tab('tab-a', 'exec-a');
+        const onFeedback = vi.fn();
+        const createObjectURL = vi.fn(() => 'blob:query-export');
+        Object.defineProperty(window.URL, 'createObjectURL', {
+            configurable: true,
+            value: createObjectURL
+        });
+        Object.defineProperty(window.URL, 'revokeObjectURL', {
+            configurable: true,
+            value: vi.fn()
+        });
+        vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+        const mismatched = new Response('legacy CSV');
+        const mislabeled = new Response('spreadsheet CSV', {
+            headers: { 'X-Dwarvenpick-Csv-Mode': 'spreadsheet' }
+        });
+        const cancelMismatch = vi.spyOn(mismatched.body!, 'cancel');
+        const cancelMislabeled = vi.spyOn(mislabeled.body!, 'cancel');
+        fetchMock
+            .mockResolvedValueOnce(mismatched)
+            .mockResolvedValueOnce(mislabeled)
+            .mockResolvedValueOnce(
+                new Response('spreadsheet CSV', {
+                    headers: { 'X-Dwarvenpick-Csv-Mode': 'spreadsheet' }
+                })
+            );
+
+        const { result } = renderHook(() =>
+            useQueryResultsWorkflow({
+                activeTab,
+                activeTabId: activeTab.id,
+                onFeedback,
+                readFriendlyError: vi.fn(),
+                updateWorkspaceTab: vi.fn()
+            })
+        );
+
+        await act(async () => result.current.view.onExportCsv(true));
+        await act(async () => result.current.view.onExportCsv(false));
+        expect(cancelMismatch).toHaveBeenCalledOnce();
+        expect(cancelMislabeled).toHaveBeenCalledOnce();
+        expect(onFeedback).toHaveBeenNthCalledWith(
+            2,
+            expect.stringContaining('CSV format'),
+            'error'
+        );
+        expect(createObjectURL).not.toHaveBeenCalled();
+
+        await act(async () => result.current.view.onExportCsv(true));
+        expect(fetchMock.mock.lastCall?.[0]).toBe(
+            '/api/queries/exec-a/export.csv?headers=true&spreadsheet=true'
+        );
+        expect(createObjectURL).toHaveBeenCalledOnce();
+        expect(onFeedback).toHaveBeenLastCalledWith(
+            'CSV export downloaded: query-exec-a.csv',
+            'success'
+        );
+    });
+
     it('keeps the menu open and preserves injected 401 handling on export failure', async () => {
         const activeTab = tab('tab-a', 'exec-a');
         const onFeedback = vi.fn();

@@ -7,6 +7,10 @@ import java.nio.charset.StandardCharsets
 import java.text.Normalizer
 
 object QueryCsvWriter {
+    const val MODE_HEADER = "X-Dwarvenpick-Csv-Mode"
+
+    fun mode(spreadsheet: Boolean): String = if (spreadsheet) "spreadsheet" else "raw"
+
     fun writeCsv(
         outputStream: OutputStream,
         columns: List<QueryResultColumn>,
@@ -40,7 +44,7 @@ object QueryCsvWriter {
         val spreadsheetValue = spreadsheet && isFormulaLike(value)
         val text = if (spreadsheetValue) "\t$value" else value
         val requiresQuotes =
-            spreadsheetValue ||
+            (spreadsheet && (text.contains(';') || text.contains('\t'))) ||
                 value.contains(",") ||
                 value.contains("\"") ||
                 value.contains("\n") ||
@@ -56,8 +60,12 @@ object QueryCsvWriter {
     private fun isFormulaLike(value: String): Boolean {
         val prefix =
             value
-                .trimStart { it.isWhitespace() || it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }
-                .take(1)
+                .trimStart {
+                    it.isWhitespace() ||
+                        Character.isSpaceChar(it) ||
+                        it.isISOControl() ||
+                        Character.getType(it) == Character.FORMAT.toInt()
+                }.take(1)
         val first = Normalizer.normalize(prefix, Normalizer.Form.NFKC).firstOrNull()
         return "=+-@".any { it == first }
     }
