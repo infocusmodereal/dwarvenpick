@@ -121,12 +121,12 @@ describe('useQueryHistory', () => {
             })
         );
 
-        await waitFor(() =>
-            expect(onError).toHaveBeenCalledWith('History is temporarily unavailable.')
-        );
+        await waitFor(() => {
+            expect(result.current.queryHistoryError).toBe('History is temporarily unavailable.');
+            expect(result.current.loadingQueryHistory).toBe(false);
+        });
+        expect(onError).toHaveBeenCalledWith('History is temporarily unavailable.');
         expect(readFriendlyError).toHaveBeenCalledTimes(1);
-        expect(result.current.loadingQueryHistory).toBe(false);
-        expect(result.current.queryHistoryError).toBe('History is temporarily unavailable.');
     });
 
     it('ignores an aborted stale response when filters change', async () => {
