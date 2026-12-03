@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SortOrder } from './useHistoryAuditFilters';
 import type { CsrfTokenResponse, QueryHistoryEntryResponse } from './types';
 import { toIsoTimestamp } from './utils';
@@ -34,7 +34,7 @@ export const useQueryHistory = ({
     const [historyPageSize, setHistoryPageSize] = useState(100);
     const activeRequest = useRef<AbortController | null>(null);
 
-    const loadQueryHistory = useCallback(async () => {
+    const fetchHistoryPage = useCallback(async () => {
         if (!enabled) return;
 
         activeRequest.current?.abort();
@@ -91,19 +91,27 @@ export const useQueryHistory = ({
         readFriendlyError
     ]);
 
+    const latestFetch = useRef(fetchHistoryPage);
+    useLayoutEffect(() => {
+        latestFetch.current = fetchHistoryPage;
+    }, [fetchHistoryPage]);
+    const loadQueryHistory = useCallback(() => latestFetch.current(), []);
+
     useEffect(() => {
         if (!enabled) {
             setLoadingQueryHistory(false);
             return;
         }
+        setLoadingQueryHistory(true);
+        setQueryHistoryError('');
         // Search fields are updated as the user types.
-        const timer = window.setTimeout(() => void loadQueryHistory(), 250);
+        const timer = window.setTimeout(() => void fetchHistoryPage(), 250);
         return () => {
             window.clearTimeout(timer);
             activeRequest.current?.abort();
             activeRequest.current = null;
         };
-    }, [enabled, loadQueryHistory]);
+    }, [enabled, fetchHistoryPage]);
 
     const resetPage = () => {
         setCursors(firstPage);

@@ -68,6 +68,7 @@ describe('useQueryHistory', () => {
                 }),
             { initialProps: { enabled: false } }
         );
+        const refreshFromWorkbench = result.current.loadQueryHistory;
         act(() => {
             result.current.changeHistorySearch('event_type');
             result.current.changeHistoryActor(' analyst ');
@@ -75,6 +76,7 @@ describe('useQueryHistory', () => {
             result.current.changeHistoryPageSize(10);
         });
         rerender({ enabled: true });
+        expect(result.current.loadingQueryHistory).toBe(true);
 
         await waitFor(() => expect(result.current.historyHasNextPage).toBe(true));
         const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit];
@@ -96,6 +98,13 @@ describe('useQueryHistory', () => {
         expect(result.current.historyPageIndex).toBe(0);
         await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
         expect(JSON.parse(String(fetchMock.mock.calls[2][1].body)).cursor).toBeNull();
+
+        await act(async () => refreshFromWorkbench());
+        expect(fetchMock).toHaveBeenCalledTimes(4);
+        expect(JSON.parse(String(fetchMock.mock.calls[3][1].body))).toMatchObject({
+            status: 'FAILED',
+            search: 'event_type'
+        });
     });
 
     it('forwards friendly errors and always clears loading state', async () => {

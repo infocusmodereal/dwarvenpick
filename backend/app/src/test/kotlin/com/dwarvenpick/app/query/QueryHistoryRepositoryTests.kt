@@ -63,6 +63,12 @@ class QueryHistoryRepositoryTests {
         assertThat(second.map { it.executionId }).containsExactly("exec-a")
         val oldest = queryHistoryRepository.list(filter.copy(sortOrder = QueryHistorySortOrder.OLDEST)).single()
         assertThat(oldest.executionId).isEqualTo("exec-a")
+
+        val entriesMatchingActor =
+            queryHistoryRepository.list(filter.copy(limit = 10, search = "analyst")).map { it.toResponse() }
+        val redactedEntry = entriesMatchingActor.single { it.executionId == "exec-d" }
+        assertThat(redactedEntry.queryTextRedacted).isTrue()
+        assertThat(redactedEntry.queryText).isNull()
     }
 
     @Test

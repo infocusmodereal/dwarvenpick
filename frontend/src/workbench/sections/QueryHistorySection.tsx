@@ -392,7 +392,9 @@ export default function QueryHistorySection({
                 <span>
                     {entries.length
                         ? `Showing ${pageIndex * pageSize + 1}–${pageIndex * pageSize + entries.length}${hasNextPage ? ' · More available' : ''}`
-                        : '0 queries'}
+                        : loadingQueryHistory
+                          ? ''
+                          : '0 queries'}
                 </span>
                 {(pageIndex > 0 || hasNextPage) && (
                     <CompactPagination

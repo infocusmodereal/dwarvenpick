@@ -88,7 +88,7 @@ fun QueryHistoryRecord.toResponse(): QueryHistoryEntryResponse {
         status = status.name,
         message = message,
         queryHash = queryHash,
-        queryText = queryText,
+        queryText = queryText.takeUnless { queryTextRedacted },
         queryTextRedacted = queryTextRedacted,
         errorSummary = errorSummary,
         rowCount = rowCount,
