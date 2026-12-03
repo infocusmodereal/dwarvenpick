@@ -129,6 +129,7 @@ import {
     clearWorkspaceDrafts,
     invalidateWorkspaceDraftsOnLogout
 } from '../workbench/workspaceDraftStorage';
+import { downloadServerCsv } from '../workbench/csvDownload';
 import {
     ExplorerIcon,
     ExplorerRefreshIcon,
@@ -2819,26 +2820,34 @@ export default function WorkspacePage() {
         ]
     );
 
-    const handleControlPlaneExportCsv = useCallback(() => {
+    const handleControlPlaneExportCsv = useCallback(async () => {
         const resolvedDatasourceId = systemHealthDatasourceId.trim();
         if (!resolvedDatasourceId) {
             return;
         }
 
-        const queryParams = new URLSearchParams();
+        const queryParams = new URLSearchParams({ spreadsheet: 'true' });
         if (controlPlaneActorFilter.trim()) {
             queryParams.set('actor', controlPlaneActorFilter.trim());
         }
 
-        const url = `/api/admin/control-plane/datasources/${encodeURIComponent(resolvedDatasourceId)}/queries.csv?${queryParams.toString()}`;
-        const anchor = document.createElement('a');
-        anchor.href = url;
-        anchor.rel = 'noreferrer';
-        anchor.target = '_blank';
-        document.body.appendChild(anchor);
-        anchor.click();
-        anchor.remove();
-    }, [controlPlaneActorFilter, systemHealthDatasourceId]);
+        setControlPlaneError('');
+        try {
+            await downloadServerCsv({
+                url: `/api/admin/control-plane/datasources/${encodeURIComponent(resolvedDatasourceId)}/queries.csv?${queryParams.toString()}`,
+                fallbackName: `dwarvenpick-active-queries-${resolvedDatasourceId}.csv`,
+                spreadsheet: true,
+                readFriendlyError
+            });
+        } catch (error) {
+            setControlPlaneError(error instanceof Error ? error.message : 'CSV export failed.');
+        }
+    }, [
+        controlPlaneActorFilter,
+        readFriendlyError,
+        setControlPlaneError,
+        systemHealthDatasourceId
+    ]);
 
     useEffect(() => {
         if (!isSystemAdmin || activeSection !== 'health') {
@@ -7314,7 +7323,7 @@ export default function WorkspacePage() {
                                         void handleControlPlaneCancelExecution(executionId),
                                     onKillExecution: (executionId) =>
                                         void handleControlPlaneKillExecution(executionId),
-                                    onExportCsv: () => handleControlPlaneExportCsv()
+                                    onExportCsv: () => void handleControlPlaneExportCsv()
                                 }}
                             />
                             <AuditEventsSection

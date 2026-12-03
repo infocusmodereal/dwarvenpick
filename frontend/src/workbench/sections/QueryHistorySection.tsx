@@ -88,7 +88,8 @@ function exportHistory(entries: QueryHistoryEntryResponse[], pageIndex: number) 
                 'Rows',
                 'Query'
             ],
-            rows
+            rows,
+            true
         )
     );
 }

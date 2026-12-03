@@ -231,6 +231,7 @@ class QueryController(
         @RequestParam(name = "headers", required = false, defaultValue = "true") headers: Boolean,
         authentication: Authentication,
         httpServletRequest: HttpServletRequest,
+        @RequestParam(name = "spreadsheet", required = false, defaultValue = "false") spreadsheet: Boolean = false,
     ): ResponseEntity<StreamingResponseBody> {
         val principal = authenticatedPrincipalResolver.resolve(authentication)
         return try {
@@ -291,6 +292,7 @@ class QueryController(
                             "credentialProfile" to status.credentialProfile,
                             "rowCount" to exportPayload.rowCount,
                             "headers" to headers,
+                            "spreadsheet" to spreadsheet,
                         ),
                 )
             authAuditLogger.log(started)
@@ -304,6 +306,7 @@ class QueryController(
                             columns = exportPayload.columns,
                             rows = exportPayload.rows,
                             includeHeaders = exportPayload.includeHeaders,
+                            spreadsheet = spreadsheet,
                         )
                         recordExportMetric(outcome = "success", datasourceId = exportPayload.datasourceId)
                         runCatching { authAuditLogger.log(started.copy(outcome = "success")) }
@@ -319,6 +322,7 @@ class QueryController(
             ResponseEntity
                 .ok()
                 .contentType(MediaType.parseMediaType("text/csv"))
+                .header(QueryCsvWriter.MODE_HEADER, QueryCsvWriter.mode(spreadsheet))
                 .header("Content-Disposition", "attachment; filename=\"query-$executionId.csv\"")
                 .body(responseBody)
         } catch (ex: QueryExecutionNotFoundException) {

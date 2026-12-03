@@ -195,6 +195,7 @@ class ControlPlaneController(
         @PathVariable datasourceId: String,
         @RequestParam(name = "actor", required = false) targetActor: String?,
         authentication: Authentication,
+        @RequestParam(name = "spreadsheet", required = false, defaultValue = "false") spreadsheet: Boolean = false,
     ): ResponseEntity<StreamingResponseBody> {
         val principal = authenticatedPrincipalResolver.resolve(authentication)
         val status =
@@ -248,11 +249,12 @@ class ControlPlaneController(
         val filename = "dwarvenpick-active-queries-$datasourceId.csv"
         val responseBody =
             StreamingResponseBody { outputStream ->
-                QueryCsvWriter.writeCsv(outputStream, columns, rows, includeHeaders = true)
+                QueryCsvWriter.writeCsv(outputStream, columns, rows, includeHeaders = true, spreadsheet = spreadsheet)
             }
 
         return ResponseEntity
             .ok()
+            .header(QueryCsvWriter.MODE_HEADER, QueryCsvWriter.mode(spreadsheet))
             .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"$filename\"")
             .contentType(MediaType.parseMediaType("text/csv"))
             .body(responseBody)

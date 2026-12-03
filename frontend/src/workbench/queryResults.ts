@@ -77,9 +77,14 @@ export const buildResultPageUrl = (
     return `/api/queries/${executionId}/results?${queryParams.toString()}`;
 };
 
-export const buildCsvExportUrl = (executionId: string, includeHeaders: boolean): string => {
+export const buildCsvExportUrl = (
+    executionId: string,
+    includeHeaders: boolean,
+    spreadsheet = false
+): string => {
     const queryParams = new URLSearchParams();
     queryParams.set('headers', includeHeaders ? 'true' : 'false');
+    if (spreadsheet) queryParams.set('spreadsheet', 'true');
     return `/api/queries/${executionId}/export.csv?${queryParams.toString()}`;
 };
 
