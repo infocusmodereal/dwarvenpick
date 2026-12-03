@@ -7452,6 +7452,7 @@ select {
 
 .script-title-trigger {
     display: grid;
+    border-radius: 0;
     gap: 0.22rem;
     font: inherit;
 }
