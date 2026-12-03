@@ -1,3 +1,4 @@
+import { toCsv } from '../workbench/csvDownload';
 import { describe, expect, it } from 'vitest';
 import {
     prepareTabForQueryExecution,
@@ -13,6 +14,13 @@ import {
     previousResultPageRequest
 } from '../workbench/queryResults';
 import { buildWorkspaceTab } from '../workbench/useWorkspaceTabs';
+
+it('marks formula-like CSV fields as text only for spreadsheet downloads', () => {
+    const headers = ['Value'];
+    const rows = [['plain'], ['=1'], [' ＠text']];
+    expect(toCsv(headers, rows)).toBe('Value\nplain\n=1\n ＠text\n');
+    expect(toCsv(headers, rows, true)).toBe('Value\nplain\n"\t=1"\n"\t ＠text"\n');
+});
 
 describe('query workflow helpers', () => {
     it('prepares a tab for a new query execution without carrying stale results', () => {

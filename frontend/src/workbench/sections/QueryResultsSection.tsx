@@ -66,6 +66,7 @@ export default function QueryResultsSection({
     const [columnsOpen, setColumnsOpen] = useState(false);
     const [moreOpen, setMoreOpen] = useState(false);
     const [exportOpen, setExportOpen] = useState(false);
+    const [spreadsheetCsv, setSpreadsheetCsv] = useState(true);
     const root = useRef<HTMLDivElement>(null);
     const tableWrap = useRef<HTMLDivElement>(null);
     const columnsTrigger = useRef<HTMLButtonElement>(null);
@@ -419,6 +420,16 @@ export default function QueryResultsSection({
                                     />
                                     Include CSV headers
                                 </label>
+                                <label>
+                                    <input
+                                        type="checkbox"
+                                        checked={spreadsheetCsv}
+                                        onChange={(event) =>
+                                            setSpreadsheetCsv(event.target.checked)
+                                        }
+                                    />
+                                    Treat formula-like values as text
+                                </label>
                                 <button
                                     type="button"
                                     disabled={
@@ -428,7 +439,7 @@ export default function QueryResultsSection({
                                         view.exportingCsv ||
                                         exportAvailability.exceeded
                                     }
-                                    onClick={() => void view.onExportCsv()}
+                                    onClick={() => void view.onExportCsv(spreadsheetCsv)}
                                 >
                                     {view.exportingCsv
                                         ? 'Exporting...'

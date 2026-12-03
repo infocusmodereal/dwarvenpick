@@ -1,11 +1,23 @@
-const formatCsvCell = (value: string | null | undefined): string => {
+const formatCsvCell = (value: string | null | undefined, spreadsheet: boolean): string => {
     if (value === null || value === undefined) {
         return '';
     }
 
-    const raw = String(value);
+    const spreadsheetValue =
+        spreadsheet &&
+        /^[=+@-]$/.test(
+            value
+                .replace(/^[\s\p{Cc}\p{Cf}]+/u, '')
+                .slice(0, 1)
+                .normalize('NFKC')
+        );
+    const raw = spreadsheetValue ? `\t${value}` : value;
     const requiresQuotes =
-        raw.includes(',') || raw.includes('"') || raw.includes('\n') || raw.includes('\r');
+        spreadsheetValue ||
+        raw.includes(',') ||
+        raw.includes('"') ||
+        raw.includes('\n') ||
+        raw.includes('\r');
 
     if (!requiresQuotes) {
         return raw;
@@ -14,9 +26,15 @@ const formatCsvCell = (value: string | null | undefined): string => {
     return `"${raw.replace(/"/g, '""')}"`;
 };
 
-export const toCsv = (headers: string[], rows: Array<Array<string | null | undefined>>): string => {
-    const headerRow = headers.map((value) => formatCsvCell(value)).join(',') + '\n';
-    const bodyRows = rows.map((row) => row.map((value) => formatCsvCell(value)).join(',') + '\n');
+export const toCsv = (
+    headers: string[],
+    rows: Array<Array<string | null | undefined>>,
+    spreadsheet = false
+): string => {
+    const headerRow = headers.map((value) => formatCsvCell(value, spreadsheet)).join(',') + '\n';
+    const bodyRows = rows.map(
+        (row) => row.map((value) => formatCsvCell(value, spreadsheet)).join(',') + '\n'
+    );
     return headerRow + bodyRows.join('');
 };
 

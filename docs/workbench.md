@@ -62,6 +62,12 @@ Options:
 
 Read-only access rules apply to **every** statement in a script.
 
+Workbench CSV export treats formula-like values as text by default for opening in
+a spreadsheet. Clear **Treat formula-like values as text** when you need the raw
+CSV for automation. History and Audit Events downloads use spreadsheet mode.
+The CSV API defaults to raw and accepts `spreadsheet=true` for the same text
+escaping. Spreadsheet applications can change CSV interpretation when re-saving.
+
 ## Scripts
 
 - The **Scripts** section is a server-backed Resource Manager for SQL files.

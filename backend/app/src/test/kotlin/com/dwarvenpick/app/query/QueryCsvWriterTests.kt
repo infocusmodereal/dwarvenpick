@@ -7,6 +7,14 @@ import java.nio.charset.StandardCharsets
 
 class QueryCsvWriterTests {
     @Test
+    fun `spreadsheet mode protects formula-like cells and leaves raw mode intact`() {
+        val values = listOf("plain", "=1", " ＠text", null, "text, with punctuation")
+        assertThat(QueryCsvWriter.formatRow(values)).isEqualTo("plain,=1, ＠text,,\"text, with punctuation\"\n")
+        assertThat(QueryCsvWriter.formatRow(values, spreadsheet = true))
+            .isEqualTo("plain,\"\t=1\",\"\t ＠text\",,\"text, with punctuation\"\n")
+    }
+
+    @Test
     fun `writes csv with headers and escapes quotes commas newlines`() {
         val output = ByteArrayOutputStream()
 
