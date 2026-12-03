@@ -1434,28 +1434,27 @@ export default function WorkspacePage() {
     }, [activeTabId]);
 
     useEffect(() => {
-        if (activeSection !== 'workbench' || monacoReady) {
-            return;
-        }
+        if (activeSection !== 'workbench' || SqlEditor) return;
 
         setMonacoLoadTimedOut(false);
-        let loading = true;
+        let active = true;
         void import('../workbench/components/WorkspaceSqlEditor')
             .then((module) => {
-                if (loading) setSqlEditor(() => module.default);
+                if (active) setSqlEditor(() => module.default);
             })
             .catch(() => {
-                if (loading) setMonacoLoadTimedOut(true);
+                if (active) setMonacoLoadTimedOut(true);
             });
-        const timeout = window.setTimeout(() => {
-            setMonacoLoadTimedOut(true);
-        }, 5000);
-
         return () => {
-            loading = false;
-            window.clearTimeout(timeout);
+            active = false;
         };
-    }, [activeSection, editorRenderKey, monacoReady]);
+    }, [activeSection, editorRenderKey, SqlEditor]);
+
+    useEffect(() => {
+        if (activeSection !== 'workbench' || loadingWorkspace || !SqlEditor || monacoReady) return;
+        const timeout = window.setTimeout(() => setMonacoLoadTimedOut(true), 5000);
+        return () => window.clearTimeout(timeout);
+    }, [activeSection, editorRenderKey, loadingWorkspace, monacoReady, SqlEditor]);
 
     useEffect(() => {
         const activeTabIds = new Set(workspaceTabs.map((tab) => tab.id));
@@ -1882,7 +1881,9 @@ export default function WorkspacePage() {
         });
     }, [visibleDatasources]);
 
-    const adminDataLoaded = useRef(false);
+    const [adminDataReady, setAdminDataReady] = useState(false);
+    const [adminDataLoadError, setAdminDataLoadError] = useState('');
+    const [adminDataRetry, setAdminDataRetry] = useState(0);
     const loadAdminData = useCallback(
         async (active = true, includeLocalUsers = localAuthEnabled, signal?: AbortSignal) => {
             const request: RequestInit = { credentials: 'include', signal };
@@ -1924,7 +1925,7 @@ export default function WorkspacePage() {
 
             if (!active || signal?.aborted) return;
 
-            adminDataLoaded.current = true;
+            setAdminDataReady(true);
             setAdminGroups(groups);
             setAdminDatasourceCatalog(datasourceCatalog);
             setAdminDatasourceAccess(datasourceAccess);
@@ -1961,17 +1962,18 @@ export default function WorkspacePage() {
             activeSection === 'connections' ||
             activeSection === 'resources');
     useEffect(() => {
-        if (!needsAdminData || adminDataLoaded.current) return;
+        if (!needsAdminData || adminDataReady) return;
+        setAdminDataLoadError('');
         const controller = new AbortController();
         void loadAdminData(true, localAuthEnabled, controller.signal).catch((error: unknown) => {
             if (!controller.signal.aborted) {
-                setAdminError(
+                setAdminDataLoadError(
                     error instanceof Error ? error.message : 'Failed to load admin data.'
                 );
             }
         });
         return () => controller.abort();
-    }, [loadAdminData, localAuthEnabled, needsAdminData]);
+    }, [adminDataReady, adminDataRetry, loadAdminData, localAuthEnabled, needsAdminData]);
 
     useEffect(() => {
         let active = true;
@@ -7236,6 +7238,24 @@ export default function WorkspacePage() {
                         onOpenEntry={openHistoryEntry}
                     />
 
+                    {needsAdminData && !adminDataReady && (
+                        <section className="panel" aria-busy={!adminDataLoadError}>
+                            {adminDataLoadError ? (
+                                <>
+                                    <InlineNotice tone="error">{adminDataLoadError}</InlineNotice>
+                                    <button
+                                        type="button"
+                                        className="chip"
+                                        onClick={() => setAdminDataRetry((retry) => retry + 1)}
+                                    >
+                                        Retry admin data
+                                    </button>
+                                </>
+                            ) : (
+                                <p role="status">Loading admin data…</p>
+                            )}
+                        </section>
+                    )}
                     <ResourceManagerSection
                         hidden={activeSection !== 'resources'}
                         resourceScopeFilter={resourceScopeFilter}
@@ -7371,7 +7391,7 @@ export default function WorkspacePage() {
 
                             <section
                                 className="panel admin-console"
-                                hidden={activeSection !== 'admin'}
+                                hidden={activeSection !== 'admin' || !adminDataReady}
                             >
                                 {adminError ? (
                                     <InlineNotice tone="error">{adminError}</InlineNotice>
@@ -8293,7 +8313,7 @@ export default function WorkspacePage() {
 
                             <section
                                 className="panel admin-governance"
-                                hidden={activeSection !== 'connections'}
+                                hidden={activeSection !== 'connections' || !adminDataReady}
                             >
                                 {adminError ? (
                                     <InlineNotice tone="error">{adminError}</InlineNotice>
@@ -8302,7 +8322,7 @@ export default function WorkspacePage() {
                                     <InlineNotice tone="success">{adminSuccess}</InlineNotice>
                                 ) : null}
 
-                                {activeSection === 'connections' ? (
+                                {activeSection === 'connections' && adminDataReady ? (
                                     <div className="admin-grid admin-grid-connections">
                                         {activeSection === 'connections' ? (
                                             <section className="datasource-admin">
