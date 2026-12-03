@@ -8269,9 +8269,28 @@ export default function WorkspacePage() {
                                 ) : null}
                             </section>
 
+                            {activeSection === 'connections' && connectionEditorMode === 'list' && (
+                                <ConnectionsCatalog
+                                    connections={managedDatasourcesByEngine}
+                                    deleting={deletingDatasource}
+                                    reencrypting={reencryptingCredentials}
+                                    errorMessage={adminError}
+                                    successMessage={adminSuccess}
+                                    onCreate={handleStartCreateManagedDatasource}
+                                    onEdit={handleStartEditManagedDatasource}
+                                    onDelete={(datasource) =>
+                                        void handleDeleteManagedDatasource(datasource)
+                                    }
+                                    onReencrypt={() => void handleReencryptCredentials()}
+                                />
+                            )}
                             <section
-                                className="panel admin-governance"
-                                hidden={activeSection !== 'connections'}
+                                className="panel history-panel connection-editor-panel"
+                                aria-label="Connection editor"
+                                hidden={
+                                    activeSection !== 'connections' ||
+                                    connectionEditorMode === 'list'
+                                }
                             >
                                 {adminError ? (
                                     <InlineNotice tone="error">{adminError}</InlineNotice>
@@ -8284,38 +8303,34 @@ export default function WorkspacePage() {
                                     <div className="admin-grid admin-grid-connections">
                                         {activeSection === 'connections' ? (
                                             <section className="datasource-admin">
-                                                {connectionEditorMode === 'list' ? (
-                                                    <ConnectionsCatalog
-                                                        connections={managedDatasourcesByEngine}
-                                                        deleting={deletingDatasource}
-                                                        reencrypting={reencryptingCredentials}
-                                                        onCreate={
-                                                            handleStartCreateManagedDatasource
-                                                        }
-                                                        onEdit={handleStartEditManagedDatasource}
-                                                        onDelete={(datasource) =>
-                                                            void handleDeleteManagedDatasource(
-                                                                datasource
-                                                            )
-                                                        }
-                                                        onReencrypt={() =>
-                                                            void handleReencryptCredentials()
-                                                        }
-                                                    />
-                                                ) : (
+                                                {connectionEditorMode !== 'list' && (
                                                     <div className="connection-editor-page">
-                                                        <header className="connection-editor-heading">
-                                                            <h3 className="connection-editor-title">
-                                                                {connectionEditorMode === 'edit'
-                                                                    ? 'Edit connection'
-                                                                    : 'Create connection'}
-                                                            </h3>
-                                                            <p className="muted-id connection-editor-subtitle">
+                                                        <header className="inspection-heading">
+                                                            <div>
+                                                                <h2>
+                                                                    {connectionEditorMode === 'edit'
+                                                                        ? 'Edit connection'
+                                                                        : 'New connection'}
+                                                                </h2>
                                                                 {connectionEditorMode === 'edit' &&
-                                                                selectedManagedDatasource
-                                                                    ? `Editing ${selectedManagedDatasource.name}.`
-                                                                    : 'Quick setup is usually enough. Advanced settings stay collapsed by default.'}
-                                                            </p>
+                                                                    selectedManagedDatasource && (
+                                                                        <p>
+                                                                            {
+                                                                                selectedManagedDatasource.name
+                                                                            }
+                                                                        </p>
+                                                                    )}
+                                                            </div>
+                                                            <button
+                                                                type="button"
+                                                                className="history-clear"
+                                                                onClick={
+                                                                    handleCancelConnectionEditor
+                                                                }
+                                                                disabled={savingDatasource}
+                                                            >
+                                                                Back to connections
+                                                            </button>
                                                         </header>
 
                                                         <form
