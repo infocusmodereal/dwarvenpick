@@ -11,7 +11,16 @@ import { IconGlyph } from './WorkbenchIcons';
 
 type PickerItem = { value: string; label: string; iconLabel?: string; icon?: string };
 type Props = {
-    noun: 'connection' | 'schema' | 'profile' | 'status' | 'page size' | 'engine' | 'user';
+    noun:
+        | 'connection'
+        | 'schema'
+        | 'profile'
+        | 'status'
+        | 'page size'
+        | 'engine'
+        | 'user'
+        | 'action'
+        | 'outcome';
     searchable?: boolean;
     placement?: 'bottom' | 'top';
     triggerLabel: string;
@@ -50,6 +59,8 @@ export default function SearchablePicker({
         status: 'statuses',
         engine: 'engines',
         user: 'users',
+        action: 'actions',
+        outcome: 'outcomes',
         'page size': 'page sizes'
     }[noun];
     const selected = items.find((item) => item.value === value);
