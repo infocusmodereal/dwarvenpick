@@ -116,8 +116,15 @@ import { useQueryHistory } from '../workbench/useQueryHistory';
 import { useSqlAutocomplete } from '../workbench/useSqlAutocomplete';
 import { useHistoryEntryActions } from '../workbench/useHistoryEntryActions';
 import { useQueryResultsWorkflow } from '../workbench/useQueryResultsWorkflow';
-import { buildWorkspaceTab, useWorkspaceTabs } from '../workbench/useWorkspaceTabs';
-import { clearWorkspaceDrafts } from '../workbench/workspaceDraftStorage';
+import {
+    buildWorkspaceTab,
+    unlinkWorkspaceTabResource,
+    useWorkspaceTabs
+} from '../workbench/useWorkspaceTabs';
+import {
+    clearWorkspaceDrafts,
+    invalidateWorkspaceDraftsOnLogout
+} from '../workbench/workspaceDraftStorage';
 import {
     ExplorerIcon,
     ExplorerRefreshIcon,
@@ -385,6 +392,7 @@ export default function WorkspacePage() {
     const {
         activeTab,
         activeTabId,
+        draftStorageError,
         hydrateWorkspaceTabs,
         rememberDrafts,
         setRememberDrafts,
@@ -1812,10 +1820,17 @@ export default function WorkspacePage() {
                         return tab;
                     }
 
+                    const datasourceId = resource.datasourceId ?? tab.datasourceId;
+                    const changingConnection = datasourceId !== tab.datasourceId;
                     return {
                         ...tab,
                         title: options?.syncTitle ? resource.title : tab.title,
-                        datasourceId: resource.datasourceId ?? tab.datasourceId,
+                        datasourceId,
+                        schema: changingConnection ? '' : tab.schema,
+                        requestedCredentialProfile: changingConnection
+                            ? ''
+                            : tab.requestedCredentialProfile,
+                        queryJustification: changingConnection ? '' : tab.queryJustification,
                         resourceId: resource.resourceId,
                         resourceTitle: resource.title,
                         resourceScope: resource.scope,
@@ -1850,17 +1865,7 @@ export default function WorkspacePage() {
                         delete resourceAutosaveTimerRef.current[tab.id];
                     }
 
-                    return {
-                        ...tab,
-                        resourceId: undefined,
-                        resourceTitle: undefined,
-                        resourceScope: undefined,
-                        resourceGroupId: undefined,
-                        resourceFolderPath: undefined,
-                        resourceTags: [],
-                        resourceAllowGroupEdit: undefined,
-                        resourceOwner: undefined
-                    };
+                    return unlinkWorkspaceTabResource(tab);
                 })
             );
         },
@@ -2303,6 +2308,7 @@ export default function WorkspacePage() {
                 }
             });
             if (!response.ok && response.status !== 401) throw new Error('Logout failed');
+            invalidateWorkspaceDraftsOnLogout();
             navigate('/login', { replace: true });
         } catch {
             setLogoutError('Could not confirm logout. Try again.');
@@ -3454,6 +3460,7 @@ export default function WorkspacePage() {
                 updateRun((currentTab) => ({
                     ...currentTab,
                     executionId: payload.executionId,
+                    executionDatasourceId: payload.datasourceId,
                     executionStatus: payload.status,
                     queryHash: payload.queryHash,
                     statusMessage: payload.writeOutcomeUncertain ? '' : payload.message,
@@ -4141,58 +4148,47 @@ export default function WorkspacePage() {
             const existingTab = workspaceTabsRef.current.find(
                 (tab) => tab.resourceId === resource.resourceId
             );
-            if (existingTab) {
-                const linkedTab = {
-                    ...existingTab,
-                    datasourceId: resource.datasourceId ?? existingTab.datasourceId,
-                    resourceTitle: resource.title
-                };
-                resourceAutosaveSnapshotRef.current[existingTab.id] =
-                    buildResourceTabSnapshot(linkedTab);
-                syncResourceToTabs(resource, { targetTabId: existingTab.id });
-                setActiveTabId(existingTab.id);
+            const requestedDatasourceId =
+                resource.datasourceId ??
+                existingTab?.datasourceId ??
+                (activeTab?.datasourceId || visibleDatasources[0]?.id || '');
+            const datasourceId = visibleDatasources.some(
+                (datasource) => datasource.id === requestedDatasourceId
+            )
+                ? requestedDatasourceId
+                : '';
+            if (!datasourceId) {
+                const copy = buildWorkspaceTab(
+                    '',
+                    resource.title,
+                    existingTab?.queryText ?? resource.sql
+                );
+                setWorkspaceTabs((currentTabs) => [...currentTabs, copy]);
+                setActiveTabId(copy.id);
                 setActiveSection('workbench');
-                if (runImmediately) {
-                    window.setTimeout(() => {
-                        void executeSqlForTab(existingTab.id, existingTab.queryText, 'all');
-                    }, 0);
-                }
-                return;
-            }
-
-            const preferredDatasourceId =
-                resource.datasourceId &&
-                visibleDatasources.some((datasource) => datasource.id === resource.datasourceId)
-                    ? resource.datasourceId
-                    : activeTab?.datasourceId || visibleDatasources[0]?.id || '';
-
-            if (!preferredDatasourceId) {
-                setResourceError('No permitted connection is available to open this script.');
-                return;
-            }
-
-            const createdTab = buildWorkspaceTab(
-                preferredDatasourceId,
-                resource.title,
-                resource.sql,
-                resource
-            );
-            resourceAutosaveSnapshotRef.current[createdTab.id] =
-                buildResourceTabSnapshot(createdTab);
-            setWorkspaceTabs((currentTabs) => [...currentTabs, createdTab]);
-            setActiveTabId(createdTab.id);
-            setActiveSection('workbench');
-
-            if (resource.datasourceId && resource.datasourceId !== preferredDatasourceId) {
                 showWorkbenchNotice(
-                    'The linked connection is no longer available. We opened the script with your current connection.',
+                    'Opened a local copy. Choose a connection before running it.',
                     'warning'
                 );
+                return;
             }
+
+            const tab = existingTab
+                ? { ...existingTab, datasourceId, resourceTitle: resource.title }
+                : buildWorkspaceTab(datasourceId, resource.title, resource.sql, resource);
+            resourceAutosaveSnapshotRef.current[tab.id] = buildResourceTabSnapshot(tab);
+
+            if (existingTab) {
+                syncResourceToTabs({ ...resource, datasourceId }, { targetTabId: tab.id });
+            } else {
+                setWorkspaceTabs((currentTabs) => [...currentTabs, tab]);
+            }
+            setActiveTabId(tab.id);
+            setActiveSection('workbench');
 
             if (runImmediately) {
                 window.setTimeout(() => {
-                    void executeSqlForTab(createdTab.id, createdTab.queryText, 'all');
+                    void executeSqlForTab(tab.id, tab.queryText, 'all');
                 }, 0);
             }
         },
@@ -6382,6 +6378,12 @@ export default function WorkspacePage() {
                 </aside>
 
                 <section className="workspace-main">
+                    {draftStorageError && (
+                        <InlineNotice tone="warning">
+                            Drafts could not be saved in this browser. Keep this tab open to
+                            preserve your edits.
+                        </InlineNotice>
+                    )}
                     <div
                         ref={workbenchGridRef}
                         style={

@@ -99,7 +99,7 @@ describe('useHistoryEntryActions', () => {
         expect(executeSqlForTab).toHaveBeenCalledWith(result.current.tabs[0].id, 'select 1', 'all');
     });
 
-    it('opens a safe fallback without rerunning and reports the context change', async () => {
+    it('opens a disconnected tab without rerunning when the original connection is unavailable', async () => {
         vi.useFakeTimers();
         const executeSqlForTab = vi.fn().mockResolvedValue(undefined);
         const onFeedback = vi.fn();
@@ -111,18 +111,18 @@ describe('useHistoryEntryActions', () => {
         await act(async () => vi.runAllTimersAsync());
 
         expect(result.current.tabs[0]).toMatchObject({
-            datasourceId: 'fallback',
+            datasourceId: '',
             schema: '',
             requestedCredentialProfile: ''
         });
         expect(executeSqlForTab).not.toHaveBeenCalled();
         expect(onFeedback).toHaveBeenCalledWith(
-            expect.stringContaining('no longer available'),
+            expect.stringContaining('Choose a connection'),
             'warning'
         );
     });
 
-    it('rejects missing SQL and an empty permitted datasource set', () => {
+    it('requires reusable SQL and opens it disconnected when the catalog is empty', () => {
         const onError = vi.fn();
         const executeSqlForTab = vi.fn().mockResolvedValue(undefined);
         const withDatasource = renderHook(() =>
@@ -140,6 +140,7 @@ describe('useHistoryEntryActions', () => {
             useHarness([], executeSqlForTab, onError, vi.fn())
         );
         act(() => withoutDatasource.result.current.openHistoryEntry(historyEntry(), true));
-        expect(onError).toHaveBeenCalledWith('No permitted connection is available for rerun.');
+        expect(withoutDatasource.result.current.tabs[0]?.datasourceId).toBe('');
+        expect(executeSqlForTab).not.toHaveBeenCalled();
     });
 });

@@ -1,5 +1,5 @@
 import { createWriteStream } from 'node:fs';
-import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { finished } from 'node:stream/promises';
@@ -333,7 +333,7 @@ Query options:
 Output options:
   --format <table|json|csv>   Output format. Default: table
   --no-headers                Omit CSV headers
-  -o, --output <path>         Write output to a file
+  -o, --output <path>         Write output to a regular file
   --quiet                     Suppress progress messages
   -h, --help                  Show help
   -v, --version               Show version
@@ -354,6 +354,7 @@ async function withOutputSink(outputPath, streams, callback) {
     return;
   }
 
+  await requireRegularOutputPath(outputPath);
   const stagingDirectory = await mkdtemp(join(dirname(outputPath), '.dwarvenpick-export-'));
   const stagingPath = join(stagingDirectory, 'output');
   const outputStream = createWriteStream(stagingPath, { encoding: 'utf8', mode: 0o600 });
@@ -373,12 +374,23 @@ async function withOutputSink(outputPath, streams, callback) {
     outputStream.end();
     await Promise.race([finished(outputStream), streamError]);
     await closed;
+    await requireRegularOutputPath(outputPath);
     await rename(stagingPath, outputPath);
   } finally {
     outputStream.destroy();
     await closed;
     outputStream.off('error', onStreamError);
     await rm(stagingDirectory, { force: true, recursive: true });
+  }
+}
+
+async function requireRegularOutputPath(outputPath) {
+  const target = await lstat(outputPath).catch((error) => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (target && !target.isFile()) {
+    throw new UsageError('Output path must be a regular file. Use stdout for other destinations.');
   }
 }
 

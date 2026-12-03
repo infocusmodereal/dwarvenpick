@@ -3,7 +3,7 @@ import { buildWorkspaceTab } from './useWorkspaceTabs';
 
 export type HistoryWorkspaceTab = {
     tab: WorkspaceTab;
-    datasourceFallback: boolean;
+    datasourceUnavailable: boolean;
 };
 
 export const buildHistoryWorkspaceTab = (
@@ -14,16 +14,16 @@ export const buildHistoryWorkspaceTab = (
     sqlText: string
 ): HistoryWorkspaceTab => {
     const tab = buildWorkspaceTab(resolvedDatasourceId, title, sqlText);
-    const datasourceFallback = resolvedDatasourceId !== entry.datasourceId;
+    const datasourceUnavailable = resolvedDatasourceId !== entry.datasourceId;
 
-    if (!datasourceFallback) {
+    if (!datasourceUnavailable) {
         tab.schema = entry.defaultSchema?.trim() ?? '';
         const historicalProfile = entry.credentialProfile.trim();
-        tab.requestedCredentialProfile = availableCredentialProfiles.includes(historicalProfile)
-            ? historicalProfile
-            : '';
+        if (availableCredentialProfiles.includes(historicalProfile)) {
+            tab.requestedCredentialProfile = historicalProfile;
+            tab.queryJustification = entry.justification?.trim() ?? '';
+        }
     }
-    tab.queryJustification = entry.justification?.trim() ?? '';
 
-    return { tab, datasourceFallback };
+    return { tab, datasourceUnavailable };
 };

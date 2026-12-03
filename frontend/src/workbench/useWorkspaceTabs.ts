@@ -3,6 +3,8 @@ import { defaultWorkspaceQuery } from './constants';
 import {
     clearWorkspaceDrafts,
     readWorkspaceDrafts,
+    workspaceDraftEpoch,
+    workspaceDraftLogoutKey,
     writeWorkspaceDrafts
 } from './workspaceDraftStorage';
 import type { PersistedTabsPayload } from './workspaceDraftStorage';
@@ -170,10 +172,23 @@ export const hydrateStoredWorkspaceTabs = (
     return { activeTabId, tabs };
 };
 
+export const unlinkWorkspaceTabResource = (tab: WorkspaceTab): WorkspaceTab => ({
+    ...tab,
+    resourceId: undefined,
+    resourceTitle: undefined,
+    resourceScope: undefined,
+    resourceGroupId: undefined,
+    resourceFolderPath: undefined,
+    resourceTags: [],
+    resourceAllowGroupEdit: undefined,
+    resourceRevision: undefined,
+    resourceOwner: undefined
+});
+
 function disconnectUnavailableTab(tab: WorkspaceTab, allowedIds: Set<string>): WorkspaceTab {
     if (!tab.datasourceId || allowedIds.has(tab.datasourceId)) return tab;
     return {
-        ...tab,
+        ...(tab.resourceId ? unlinkWorkspaceTabResource(tab) : tab),
         datasourceId: '',
         schema: '',
         requestedCredentialProfile: '',
@@ -189,6 +204,8 @@ export const useWorkspaceTabs = (visibleDatasources: CatalogDatasourceResponse[]
     const [tabsHydrated, setTabsHydrated] = useState(false);
     const [draftOwner, setDraftOwner] = useState<string | null>(null);
     const [rememberDrafts, setRememberDrafts] = useState(false);
+    const [draftStorageError, setDraftStorageError] = useState(false);
+    const draftEpoch = useRef('');
     const workspaceTabsRef = useRef<WorkspaceTab[]>([]);
 
     const activeTab = useMemo(
@@ -202,6 +219,7 @@ export const useWorkspaceTabs = (visibleDatasources: CatalogDatasourceResponse[]
 
     const hydrateWorkspaceTabs = useCallback(
         (datasources: CatalogDatasourceResponse[], userId?: string | null) => {
+            draftEpoch.current = workspaceDraftEpoch();
             const stored = readWorkspaceDrafts(userId);
             const hydrated = hydrateStoredWorkspaceTabs(datasources, stored);
             setDraftOwner(userId ?? null);
@@ -229,11 +247,24 @@ export const useWorkspaceTabs = (visibleDatasources: CatalogDatasourceResponse[]
             return;
         }
 
-        writeWorkspaceDrafts(draftOwner, {
-            activeTabId,
-            tabs: workspaceTabs.map(toPersistentTab)
-        });
+        const saved = writeWorkspaceDrafts(
+            draftOwner,
+            { activeTabId, tabs: workspaceTabs.map(toPersistentTab) },
+            draftEpoch.current
+        );
+        setDraftStorageError(!saved);
+        if (!saved) setRememberDrafts(false);
     }, [activeTabId, draftOwner, rememberDrafts, tabsHydrated, workspaceTabs]);
+
+    useEffect(() => {
+        const handleLogoutFromAnotherTab = (event: StorageEvent) => {
+            if (event.key !== workspaceDraftLogoutKey) return;
+            clearWorkspaceDrafts();
+            setRememberDrafts(false);
+        };
+        window.addEventListener('storage', handleLogoutFromAnotherTab);
+        return () => window.removeEventListener('storage', handleLogoutFromAnotherTab);
+    }, []);
 
     useEffect(() => {
         if (workspaceTabs.length === 0) {
@@ -261,6 +292,7 @@ export const useWorkspaceTabs = (visibleDatasources: CatalogDatasourceResponse[]
     return {
         activeTab,
         activeTabId,
+        draftStorageError,
         hydrateWorkspaceTabs,
         rememberDrafts,
         setRememberDrafts,
