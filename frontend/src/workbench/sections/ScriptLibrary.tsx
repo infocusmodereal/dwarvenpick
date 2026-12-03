@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import HistoryDetailsPanel from '../components/HistoryDetailsPanel';
 import HistoryDisclosure from '../components/HistoryDisclosure';
 import { HistoryTimestamp } from '../components/HistoryTableControls';
@@ -32,8 +32,8 @@ export type ScriptLibraryProps = {
     onRefresh: () => void;
     resources: Script[];
     resourceError: string;
-    onStartCreate: () => void;
-    onSeedFromActiveTab: () => void;
+    onStartCreate: (folderPath: string) => void;
+    onSeedFromActiveTab: (folderPath?: string) => void;
     canSeedFromActiveTab: boolean;
     activeTabLabel: string;
     onOpenResource: (resource: Script, runImmediately: boolean) => void;
@@ -42,7 +42,6 @@ export type ScriptLibraryProps = {
     onDeleteResource: (resourceId: string) => void;
 };
 
-const unfiled = '__unfiled__';
 const listLimit = 1000;
 const spaceOptions = [
     { value: 'all', label: 'All spaces' },
@@ -50,24 +49,18 @@ const spaceOptions = [
     { value: 'shared', label: 'Shared' }
 ];
 
-function folderOptions(resources: Script[]) {
-    const paths = new Set<string>();
-    let hasUnfiled = false;
-    for (const { folderPath } of resources) {
-        let path = '';
-        for (const part of folderPath.split('/').filter(Boolean)) {
-            path = path ? `${path}/${part}` : part;
-            paths.add(path);
+function listFolder(resources: Script[], folder: string, searching: boolean) {
+    const prefix = folder ? `${folder}/` : '';
+    const folders = new Set<string>();
+    const scripts: Script[] = [];
+    for (const script of resources) {
+        if (script.folderPath === folder || (searching && script.folderPath.startsWith(prefix))) {
+            scripts.push(script);
+        } else if (script.folderPath.startsWith(prefix)) {
+            folders.add(script.folderPath.slice(prefix.length).split('/')[0]);
         }
-        if (!path) hasUnfiled = true;
     }
-    return [
-        { value: '', label: 'All folders' },
-        ...[...paths]
-            .sort((a, b) => a.localeCompare(b))
-            .map((path) => ({ value: path, label: path })),
-        ...(hasUnfiled ? [{ value: unfiled, label: 'No folder' }] : [])
-    ];
+    return { folders: [...folders].sort((a, b) => a.localeCompare(b)), scripts };
 }
 
 export default function ScriptLibrary({
@@ -102,27 +95,49 @@ export default function ScriptLibrary({
     const [selectedId, setSelectedId] = useState('');
     const selectedTrigger = useRef<HTMLButtonElement | null>(null);
 
-    const folders = useMemo(() => folderOptions(resources), [resources]);
-    const visibleScripts = useMemo(
-        () =>
-            !folder
-                ? resources
-                : resources.filter(({ folderPath }) =>
-                      folder === unfiled
-                          ? !folderPath.trim()
-                          : folderPath === folder || folderPath.startsWith(`${folder}/`)
-                  ),
-        [folder, resources]
+    const folderLocation = useRef<HTMLSpanElement>(null);
+    const pageTitle = useRef<HTMLHeadingElement>(null);
+    const tableWrap = useRef<HTMLDivElement>(null);
+    const focusLocation = useRef(false);
+    const searching = Boolean(resourceSearchInput.trim());
+    const { folders, scripts: visibleScripts } = useMemo(
+        () => listFolder(resources, folder, searching),
+        [resources, folder, searching]
     );
+    const path = folder ? folder.split('/') : [];
+    const itemCount = [
+        folders.length > 0
+            ? `${folders.length.toLocaleString()} ${folders.length === 1 ? 'folder' : 'folders'}`
+            : '',
+        visibleScripts.length > 0
+            ? `${visibleScripts.length.toLocaleString()} ${visibleScripts.length === 1 ? 'script' : 'scripts'}`
+            : ''
+    ]
+        .filter(Boolean)
+        .join(' · ');
+
+    useLayoutEffect(() => {
+        if (!focusLocation.current) return;
+        focusLocation.current = false;
+        if (tableWrap.current) {
+            tableWrap.current.scrollTop = 0;
+            tableWrap.current.scrollLeft = 0;
+        }
+        (folder ? folderLocation.current : pageTitle.current)?.focus({ preventScroll: true });
+    }, [folder]);
+
+    const openFolder = (next: string) => {
+        focusLocation.current = true;
+        setSelectedId('');
+        setFolder(next);
+    };
     const selected = visibleScripts.find((script) => script.resourceId === selectedId);
     const extraFilterCount = [
         resourceTagFilter.trim(),
         resourceGroupFilter,
         resourceDatasourceFilter
     ].filter(Boolean).length;
-    const hasFilters = Boolean(
-        resourceSearchInput.trim() || resourceScopeFilter !== 'all' || folder || extraFilterCount
-    );
+    const hasFilters = Boolean(searching || resourceScopeFilter !== 'all' || extraFilterCount);
     const connections = resourceDatasourceOptions.map(({ id, name }) => ({
         value: id,
         label: name
@@ -133,7 +148,6 @@ export default function ScriptLibrary({
     };
     const clearFilters = () => {
         setSelectedId('');
-        setFolder('');
         onResourceScopeFilterChange('all');
         onResourceSearchInputChange('');
         onResourceTagFilterChange('');
@@ -144,7 +158,9 @@ export default function ScriptLibrary({
     return (
         <section className="panel history-panel scripts-panel" hidden={hidden} aria-label="Scripts">
             <header className="inspection-heading">
-                <h2>Scripts</h2>
+                <h2 ref={pageTitle} tabIndex={-1}>
+                    Scripts
+                </h2>
             </header>
             <div className="history-toolbar">
                 <label className="inspection-search">
@@ -169,26 +185,6 @@ export default function ScriptLibrary({
                     searchable={false}
                     items={spaceOptions}
                 />
-                {(folder || folders.some(({ value }) => value && value !== unfiled)) && (
-                    <SearchablePicker
-                        noun="folder"
-                        triggerLabel="Folder"
-                        value={folder}
-                        onChange={setFolder}
-                        items={
-                            folder && !folders.some(({ value }) => value === folder)
-                                ? [
-                                      ...folders,
-                                      {
-                                          value: folder,
-                                          label: folder === unfiled ? 'No folder' : folder
-                                      }
-                                  ]
-                                : folders
-                        }
-                        searchable={folders.length > 8}
-                    />
-                )}
                 <button
                     type="button"
                     className="script-filters-toggle"
@@ -219,14 +215,14 @@ export default function ScriptLibrary({
                                 ? `Load SQL from ${activeTabLabel}`
                                 : 'Open a query tab first'
                         }
-                        onClick={onSeedFromActiveTab}
+                        onClick={() => onSeedFromActiveTab(folder || undefined)}
                         disabled={!canSeedFromActiveTab}
                     />
                     <LabeledActionButton
                         icon="new"
                         label="New script"
                         title="Create a script"
-                        onClick={onStartCreate}
+                        onClick={() => onStartCreate(folder)}
                         variant="primary"
                     />
                 </div>
@@ -266,8 +262,50 @@ export default function ScriptLibrary({
                     searchable={connections.length > 8}
                 />
             </div>
+            {folder && (
+                <nav className="script-folder-path" aria-label="Script folders">
+                    <ol>
+                        <li>
+                            <button
+                                type="button"
+                                className="history-clear"
+                                onClick={() => openFolder('')}
+                            >
+                                All scripts
+                            </button>
+                        </li>
+                        {path.map((segment, index) => {
+                            const segmentPath = path.slice(0, index + 1).join('/');
+                            return (
+                                <li key={segmentPath}>
+                                    <span className="script-folder-separator" aria-hidden>
+                                        /
+                                    </span>
+                                    {segmentPath === folder ? (
+                                        <span
+                                            ref={folderLocation}
+                                            tabIndex={-1}
+                                            aria-current="page"
+                                        >
+                                            {segment}
+                                        </span>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            className="history-clear"
+                                            onClick={() => openFolder(segmentPath)}
+                                        >
+                                            {segment}
+                                        </button>
+                                    )}
+                                </li>
+                            );
+                        })}
+                    </ol>
+                </nav>
+            )}
             {resourceError && <InlineNotice tone="error">{resourceError}</InlineNotice>}
-            {visibleScripts.length === 0 ? (
+            {!itemCount ? (
                 <p className="inspection-empty" role="status">
                     {loadingResources
                         ? 'Loading scripts…'
@@ -275,15 +313,21 @@ export default function ScriptLibrary({
                           ? ''
                           : hasFilters
                             ? 'No scripts match these filters.'
-                            : 'No scripts yet.'}
+                            : folder
+                              ? 'No scripts in this folder.'
+                              : 'No scripts yet.'}
                 </p>
             ) : (
                 <div className={`history-split${selected ? ' has-selection' : ''}`}>
-                    <div className="history-table-wrap" aria-busy={loadingResources}>
+                    <div
+                        className="history-table-wrap"
+                        aria-busy={loadingResources}
+                        ref={tableWrap}
+                    >
                         <table className="result-table history-table history-inspection-table script-list-table">
                             <thead>
                                 <tr>
-                                    <th scope="col">Script</th>
+                                    <th scope="col">Name</th>
                                     <th scope="col" className="script-owner-column">
                                         Owner
                                     </th>
@@ -300,6 +344,25 @@ export default function ScriptLibrary({
                                 </tr>
                             </thead>
                             <tbody>
+                                {folders.map((name) => (
+                                    <tr key={`folder:${name}`}>
+                                        <td colSpan={4}>
+                                            <button
+                                                type="button"
+                                                className="history-row-trigger script-title-trigger script-folder-trigger"
+                                                aria-label={`Open folder ${name}`}
+                                                onClick={() =>
+                                                    openFolder(folder ? `${folder}/${name}` : name)
+                                                }
+                                            >
+                                                <IconGlyph icon="folder" />
+                                                <strong className="history-cell-text" title={name}>
+                                                    {name}
+                                                </strong>
+                                            </button>
+                                        </td>
+                                    </tr>
+                                ))}
                                 {visibleScripts.map((script) => {
                                     const current = script.resourceId === selectedId;
                                     const select = (trigger: HTMLButtonElement | null) => {
@@ -329,20 +392,24 @@ export default function ScriptLibrary({
                                                         select(event.currentTarget);
                                                     }}
                                                 >
-                                                    <strong
-                                                        className="history-cell-text"
-                                                        title={script.title}
-                                                    >
-                                                        {script.title}
-                                                    </strong>
-                                                    {script.folderPath && (
-                                                        <small
+                                                    <IconGlyph icon="file-text" />
+                                                    <span className="script-title-text">
+                                                        <strong
                                                             className="history-cell-text"
-                                                            title={script.folderPath}
+                                                            title={script.title}
                                                         >
-                                                            {script.folderPath}
-                                                        </small>
-                                                    )}
+                                                            {script.title}
+                                                        </strong>
+                                                        {searching &&
+                                                            script.folderPath !== folder && (
+                                                                <small
+                                                                    className="history-cell-text"
+                                                                    title={script.folderPath}
+                                                                >
+                                                                    {script.folderPath}
+                                                                </small>
+                                                            )}
+                                                    </span>
                                                 </button>
                                             </td>
                                             <td>
@@ -458,12 +525,9 @@ export default function ScriptLibrary({
                     )}
                 </div>
             )}
-            {(visibleScripts.length > 0 || resources.length >= listLimit) && (
+            {(itemCount || resources.length >= listLimit) && (
                 <footer className="inspection-footer history-footer">
-                    <span>
-                        {visibleScripts.length.toLocaleString()}{' '}
-                        {visibleScripts.length === 1 ? 'script' : 'scripts'}
-                    </span>
+                    <span>{itemCount}</span>
                     {resources.length >= listLimit && (
                         <span>
                             Showing up to {listLimit.toLocaleString()} scripts. Narrow filters to

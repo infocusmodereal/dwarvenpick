@@ -23,7 +23,6 @@ type Props = {
         | 'action'
         | 'outcome'
         | 'space'
-        | 'folder'
         | 'group';
     searchable?: boolean;
     placement?: 'bottom' | 'top';
@@ -67,7 +66,6 @@ export default function SearchablePicker({
         action: 'actions',
         outcome: 'outcomes',
         space: 'spaces',
-        folder: 'folders',
         group: 'groups',
         'page size': 'page sizes'
     }[noun];
