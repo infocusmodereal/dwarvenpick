@@ -4,7 +4,7 @@ import DeploymentBanner from '../components/DeploymentBanner';
 import ConnectionsCatalog from '../workbench/sections/ConnectionsCatalog';
 import { runResourceSaveOnce } from '../workbench/resourceSaveGuard';
 import SqlActionControl from '../workbench/components/SqlActionControl';
-import Editor, { BeforeMount, loader, OnMount } from '@monaco-editor/react';
+import type { BeforeMount, OnMount } from '@monaco-editor/react';
 import {
     FormEvent,
     type CSSProperties,
@@ -17,10 +17,6 @@ import {
     useRef,
     useState
 } from 'react';
-import * as MonacoModule from 'monaco-editor/esm/vs/editor/editor.api';
-import 'monaco-editor/esm/vs/editor/contrib/suggest/browser/suggestController';
-import 'monaco-editor/esm/vs/editor/contrib/snippet/browser/snippetController2';
-import 'monaco-editor/esm/vs/basic-languages/sql/sql.contribution';
 import { format as formatSql } from 'sql-formatter';
 import type { editor as MonacoEditorNamespace } from 'monaco-editor';
 import { useNavigate } from 'react-router';
@@ -141,7 +137,7 @@ import ResourceManagerSection from '../workbench/sections/ResourceManagerSection
 import SystemHealthSection from '../workbench/sections/SystemHealthSection';
 import { chevronDownIcon, chevronRightIcon, resolveDatasourceIcon } from '../workbench/icons';
 
-loader.config({ monaco: MonacoModule });
+type SqlEditorComponent = typeof import('../workbench/components/WorkspaceSqlEditor').default;
 
 const workbenchResultsSizeStorageKey = 'dwarvenpick.workbench.resultsSizePx';
 const workbenchExplorerSizeStorageKey = 'dwarvenpick.workbench.explorerSizePx';
@@ -659,7 +655,18 @@ export default function WorkspacePage() {
     const [accessAdminMode, setAccessAdminMode] = useState<AccessAdminMode>('list');
     const [showSchemaBrowser, setShowSchemaBrowser] = useState(true);
     const branding = useDeploymentBranding();
-    const [leftRailCollapsed, setLeftRailCollapsed] = useState(true);
+    const [desktopRailCollapsed, setLeftRailCollapsed] = useState(true);
+    const [compactNavigation, setCompactNavigation] = useState(
+        () => window.matchMedia?.('(max-width: 960px)').matches ?? false
+    );
+    const leftRailCollapsed = compactNavigation || desktopRailCollapsed;
+    useEffect(() => {
+        const media = window.matchMedia?.('(max-width: 960px)');
+        if (!media) return;
+        const update = () => setCompactNavigation(media.matches);
+        media.addEventListener('change', update);
+        return () => media.removeEventListener('change', update);
+    }, []);
     const [showVersionInfo, setShowVersionInfo] = useState(false);
     const [collapsedAdminSubmenuOpen, setCollapsedAdminSubmenuOpen] = useState(false);
     const [leftRailUserMenuOpen, setLeftRailUserMenuOpen] = useState(false);
@@ -688,6 +695,7 @@ export default function WorkspacePage() {
     const [objectInspectorError, setObjectInspectorError] = useState('');
     const [objectInspectorOpen, setObjectInspectorOpen] = useState(false);
     const [objectInspectorActiveSectionId, setObjectInspectorActiveSectionId] = useState('ddl');
+    const [SqlEditor, setSqlEditor] = useState<SqlEditorComponent | null>(null);
     const [monacoReady, setMonacoReady] = useState(false);
     const [monacoLoadTimedOut, setMonacoLoadTimedOut] = useState(false);
     const [editorRenderKey, setEditorRenderKey] = useState(0);
@@ -1431,11 +1439,20 @@ export default function WorkspacePage() {
         }
 
         setMonacoLoadTimedOut(false);
+        let loading = true;
+        void import('../workbench/components/WorkspaceSqlEditor')
+            .then((module) => {
+                if (loading) setSqlEditor(() => module.default);
+            })
+            .catch(() => {
+                if (loading) setMonacoLoadTimedOut(true);
+            });
         const timeout = window.setTimeout(() => {
             setMonacoLoadTimedOut(true);
         }, 5000);
 
         return () => {
+            loading = false;
             window.clearTimeout(timeout);
         };
     }, [activeSection, editorRenderKey, monacoReady]);
@@ -1477,6 +1494,12 @@ export default function WorkspacePage() {
 
     const executionCapabilities = queryCapabilities(selectedDatasource?.engine ?? '');
     const [resultsExpanded, setResultsExpanded] = useState(false);
+    const idleResults =
+        !activeTab ||
+        (!activeTab.executionId &&
+            !activeTab.isExecuting &&
+            !activeTab.errorMessage &&
+            !activeTab.planExecution);
     useEffect(() => setResultsExpanded(false), [activeTab?.id]);
     useEffect(() => {
         const restore = (event: KeyboardEvent) => {
@@ -1603,7 +1626,7 @@ export default function WorkspacePage() {
     }, [mavenDriverPreset, mavenPresetsForFormEngine]);
 
     useEffect(() => {
-        if (mavenPresetsForFormEngine.length === 0) {
+        if (activeSection !== 'connections' || mavenPresetsForFormEngine.length === 0) {
             setMavenDriverVersions([]);
             setMavenDriverVersionsError('');
             setLoadingMavenDriverVersions(false);
@@ -1666,7 +1689,7 @@ export default function WorkspacePage() {
         })();
 
         return () => controller.abort();
-    }, [mavenDriverPreset, mavenPresetsForFormEngine]);
+    }, [activeSection, mavenDriverPreset, mavenPresetsForFormEngine]);
 
     const resourceGroupOptions = useMemo(() => {
         const options = new Set<string>();
@@ -1859,8 +1882,10 @@ export default function WorkspacePage() {
         });
     }, [visibleDatasources]);
 
+    const adminDataLoaded = useRef(false);
     const loadAdminData = useCallback(
-        async (active = true, includeLocalUsers = localAuthEnabled) => {
+        async (active = true, includeLocalUsers = localAuthEnabled, signal?: AbortSignal) => {
+            const request: RequestInit = { credentials: 'include', signal };
             const [
                 groupsResponse,
                 catalogResponse,
@@ -1869,23 +1894,12 @@ export default function WorkspacePage() {
                 driversResponse,
                 usersResponse
             ] = await Promise.all([
-                fetch('/api/admin/groups', { method: 'GET', credentials: 'include' }),
-                fetch('/api/admin/datasources', { method: 'GET', credentials: 'include' }),
-                fetch('/api/admin/datasource-access', { method: 'GET', credentials: 'include' }),
-                fetch('/api/admin/datasource-management', {
-                    method: 'GET',
-                    credentials: 'include'
-                }),
-                fetch('/api/admin/drivers', {
-                    method: 'GET',
-                    credentials: 'include'
-                }),
-                includeLocalUsers
-                    ? fetch('/api/auth/admin/users', {
-                          method: 'GET',
-                          credentials: 'include'
-                      })
-                    : Promise.resolve(null)
+                fetch('/api/admin/groups', request),
+                fetch('/api/admin/datasources', request),
+                fetch('/api/admin/datasource-access', request),
+                fetch('/api/admin/datasource-management', request),
+                fetch('/api/admin/drivers', request),
+                includeLocalUsers ? fetch('/api/auth/admin/users', request) : Promise.resolve(null)
             ]);
 
             if (
@@ -1908,10 +1922,9 @@ export default function WorkspacePage() {
             const users =
                 usersResponse === null ? [] : ((await usersResponse.json()) as AdminUserResponse[]);
 
-            if (!active) {
-                return;
-            }
+            if (!active || signal?.aborted) return;
 
+            adminDataLoaded.current = true;
             setAdminGroups(groups);
             setAdminDatasourceCatalog(datasourceCatalog);
             setAdminDatasourceAccess(datasourceAccess);
@@ -1941,6 +1954,24 @@ export default function WorkspacePage() {
         },
         [localAuthEnabled]
     );
+
+    const needsAdminData =
+        isSystemAdmin &&
+        (activeSection === 'admin' ||
+            activeSection === 'connections' ||
+            activeSection === 'resources');
+    useEffect(() => {
+        if (!needsAdminData || adminDataLoaded.current) return;
+        const controller = new AbortController();
+        void loadAdminData(true, localAuthEnabled, controller.signal).catch((error: unknown) => {
+            if (!controller.signal.aborted) {
+                setAdminError(
+                    error instanceof Error ? error.message : 'Failed to load admin data.'
+                );
+            }
+        });
+        return () => controller.abort();
+    }, [loadAdminData, localAuthEnabled, needsAdminData]);
 
     useEffect(() => {
         let active = true;
@@ -2009,10 +2040,6 @@ export default function WorkspacePage() {
                 setAuthMethods(enabledMethods);
                 setVisibleDatasources(datasources);
                 hydrateWorkspaceTabs(datasources, me.userId);
-
-                if (me.roles.includes('SYSTEM_ADMIN')) {
-                    await loadAdminData(active, enabledMethods.includes('local'));
-                }
             } catch (error) {
                 if (!active) {
                     return;
@@ -2035,7 +2062,7 @@ export default function WorkspacePage() {
         return () => {
             active = false;
         };
-    }, [hydrateWorkspaceTabs, loadAdminData, navigate]);
+    }, [hydrateWorkspaceTabs, navigate]);
 
     useEffect(() => {
         const matchedDatasource = selectedAdminDatasource;
@@ -2208,7 +2235,7 @@ export default function WorkspacePage() {
         sortedAuditEvents,
         toggleAuditSortOrder
     } = useAuditEvents({
-        enabled: isSystemAdmin,
+        enabled: isSystemAdmin && activeSection === 'audit',
         readFriendlyError
     });
 
@@ -5975,6 +6002,7 @@ export default function WorkspacePage() {
                         <button
                             type="button"
                             className="workspace-rail-toggle"
+                            hidden={compactNavigation}
                             onClick={() => setLeftRailCollapsed((current) => !current)}
                             title={leftRailCollapsed ? 'Expand menu' : 'Collapse menu'}
                             aria-label={leftRailCollapsed ? 'Expand menu' : 'Collapse menu'}
@@ -6546,7 +6574,7 @@ export default function WorkspacePage() {
                         </aside>
 
                         <section
-                            className={`editor${resultsExpanded ? ' results-expanded' : ''}`}
+                            className={`editor${resultsExpanded ? ' results-expanded' : ''}${idleResults ? ' has-idle-results' : ''}`}
                             ref={editorSectionRef}
                         >
                             <div className="editor-toolbar">
@@ -6644,8 +6672,8 @@ export default function WorkspacePage() {
                                                 </button>
                                             </div>
                                         </div>
-                                    ) : (
-                                        <Editor
+                                    ) : SqlEditor ? (
+                                        <SqlEditor
                                             key={`monaco-${editorRenderKey}`}
                                             height="100%"
                                             language="sql"
@@ -6707,12 +6735,15 @@ export default function WorkspacePage() {
                                                 wordBasedSuggestions: 'allDocuments'
                                             }}
                                         />
+                                    ) : (
+                                        <div className="editor-loading">Loading SQL editor...</div>
                                     )}
                                 </div>
                             </div>
 
                             <div
                                 className="workbench-results-resizer"
+                                hidden={idleResults}
                                 role="separator"
                                 aria-label="Resize results panel"
                                 aria-orientation="horizontal"
