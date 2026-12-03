@@ -42,6 +42,35 @@ data class QueryHistoryFilter(
     val offset: Int,
     val actorFilter: String?,
     val sortOrder: QueryHistorySortOrder,
+    val search: String? = null,
+    val after: QueryHistoryPosition? = null,
+)
+
+data class QueryHistoryPosition(
+    val submittedAt: Instant,
+    val executionId: String,
+)
+
+data class QueryHistoryCursor(
+    val submittedAt: String,
+    val executionId: String,
+)
+
+data class QueryHistorySearchRequest(
+    val search: String? = null,
+    val actor: String? = null,
+    val datasourceId: String? = null,
+    val status: String? = null,
+    val from: String? = null,
+    val to: String? = null,
+    val sort: String? = null,
+    val pageSize: Int = 100,
+    val cursor: QueryHistoryCursor? = null,
+)
+
+data class QueryHistoryPageResponse(
+    val entries: List<QueryHistoryEntryResponse>,
+    val nextCursor: QueryHistoryCursor?,
 )
 
 fun QueryHistoryRecord.toResponse(): QueryHistoryEntryResponse {

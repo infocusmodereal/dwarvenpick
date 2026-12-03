@@ -2220,33 +2220,6 @@ export default function WorkspacePage() {
         updateWorkspaceTab
     });
 
-    const {
-        changeHistoryDatasourceFilter,
-        changeHistoryFromFilter,
-        changeHistoryPageSize,
-        changeHistoryStatusFilter,
-        changeHistoryToFilter,
-        clearHistoryFilters,
-        historyDatasourceFilter,
-        historyFromFilter,
-        historyHasNextPage,
-        historyTotalCount,
-        historyPageIndex,
-        historyPageSize,
-        historySortOrder,
-        historyStatusFilter,
-        historyToFilter,
-        loadQueryHistory,
-        loadingQueryHistory,
-        queryHistoryError,
-        setHistoryPageIndex,
-        sortedQueryHistoryEntries,
-        toggleHistorySortOrder
-    } = useQueryHistory({
-        enabled: Boolean(currentUser),
-        readFriendlyError
-    });
-
     const fetchCsrfToken = useCallback(async (): Promise<CsrfTokenResponse> => {
         const response = await fetch('/api/auth/csrf', {
             method: 'GET',
@@ -2259,6 +2232,37 @@ export default function WorkspacePage() {
 
         return (await response.json()) as CsrfTokenResponse;
     }, []);
+
+    const {
+        changeHistoryActor,
+        changeHistorySearch,
+        changeHistoryDatasourceFilter,
+        changeHistoryFromFilter,
+        changeHistoryPageSize,
+        changeHistoryStatusFilter,
+        changeHistoryToFilter,
+        clearHistoryFilters,
+        historyDatasourceFilter,
+        historyFromFilter,
+        historyHasNextPage,
+        historyActor,
+        historySearch,
+        historyPageIndex,
+        historyPageSize,
+        historySortOrder,
+        historyStatusFilter,
+        historyToFilter,
+        loadQueryHistory,
+        loadingQueryHistory,
+        queryHistoryError,
+        setHistoryPageIndex,
+        sortedQueryHistoryEntries,
+        toggleHistorySortOrder
+    } = useQueryHistory({
+        enabled: Boolean(currentUser) && activeSection === 'history',
+        fetchCsrfToken,
+        readFriendlyError
+    });
 
     const handleLogout = useCallback(async () => {
         clearWorkspaceDrafts();
@@ -7199,7 +7203,10 @@ export default function WorkspacePage() {
                         pageIndex={historyPageIndex}
                         pageSize={historyPageSize}
                         hasNextPage={historyHasNextPage}
-                        totalCount={historyTotalCount}
+                        search={historySearch}
+                        onSearchChange={changeHistorySearch}
+                        actorFilter={historyActor}
+                        onActorFilterChange={isSystemAdmin ? changeHistoryActor : undefined}
                         onPageIndexChange={(value) => setHistoryPageIndex(value)}
                         onPageSizeChange={changeHistoryPageSize}
                         onOpenEntry={openHistoryEntry}

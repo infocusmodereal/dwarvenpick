@@ -20,6 +20,8 @@ const historyEntry = (executionId: string, submittedAt: string): QueryHistoryEnt
     submittedAt
 });
 
+const fetchCsrfToken = async () => ({ headerName: 'X-CSRF-TOKEN', token: 'test' });
+
 const jsonResponse = (body: unknown, status = 200) =>
     ({
         ok: status >= 200 && status < 300,
@@ -33,21 +35,6 @@ afterEach(() => {
 });
 
 describe('useQueryHistory', () => {
-    it('reads the filtered total without treating a missing header as zero', async () => {
-        const fetchMock = vi
-            .fn()
-            .mockResolvedValue(new Response('[]', { headers: { 'X-Total-Count': '235' } }));
-        const readFriendlyError = vi.fn();
-        const { result } = renderHook(() =>
-            useQueryHistory({ enabled: true, fetchImpl: fetchMock, readFriendlyError })
-        );
-        await waitFor(() => expect(result.current.historyTotalCount).toBe(235));
-        expect(String(fetchMock.mock.calls[0][0])).toContain('includeTotal=true');
-        fetchMock.mockResolvedValue(new Response('[]'));
-        await act(() => result.current.loadQueryHistory());
-        expect(result.current.historyTotalCount).toBeNull();
-    });
-
     it('does not request history until it is enabled', () => {
         const fetchMock = vi.fn();
 
@@ -55,6 +42,7 @@ describe('useQueryHistory', () => {
             useQueryHistory({
                 enabled: false,
                 fetchImpl: fetchMock,
+                fetchCsrfToken,
                 readFriendlyError: vi.fn(),
                 onError: vi.fn()
             })
@@ -63,59 +51,51 @@ describe('useQueryHistory', () => {
         expect(fetchMock).not.toHaveBeenCalled();
     });
 
-    it('loads filtered pages, detects the next page, and avoids stable rerender loops', async () => {
-        const rows = [
-            historyEntry('exec-new', '2026-07-03T10:00:00Z'),
-            historyEntry('exec-old', '2026-07-01T10:00:00Z'),
-            historyEntry('exec-next', '2026-07-02T10:00:00Z')
-        ];
-        const fetchMock = vi.fn().mockResolvedValue(jsonResponse(rows));
+    it('posts filters and navigates with returned cursors without a total count', async () => {
+        const entry = historyEntry('exec-1', '2026-07-03T10:00:00Z');
+        const cursor = { submittedAt: entry.submittedAt, executionId: entry.executionId };
+        const fetchMock = vi
+            .fn()
+            .mockResolvedValue(jsonResponse({ entries: [entry], nextCursor: cursor }));
         const readFriendlyError = vi.fn();
-        const onError = vi.fn();
         const { result, rerender } = renderHook(
             ({ enabled }) =>
-                useQueryHistory({ enabled, fetchImpl: fetchMock, readFriendlyError, onError }),
+                useQueryHistory({
+                    enabled,
+                    fetchImpl: fetchMock,
+                    fetchCsrfToken,
+                    readFriendlyError
+                }),
             { initialProps: { enabled: false } }
         );
-
         act(() => {
-            result.current.setHistoryDatasourceFilter(' starrocks-prod-adhoc ');
-            result.current.setHistoryStatusFilter(' SUCCEEDED ');
-            result.current.setHistoryFromFilter('2026-07-01T08:00');
-            result.current.setHistoryToFilter('2026-07-04T18:30');
-            result.current.setHistoryPageSize(2);
-            result.current.setHistoryPageIndex(1);
-            result.current.setHistorySortOrder('oldest');
+            result.current.changeHistorySearch('event_type');
+            result.current.changeHistoryActor(' analyst ');
+            result.current.changeHistoryDatasourceFilter(' starrocks-prod-adhoc ');
+            result.current.changeHistoryPageSize(10);
         });
         rerender({ enabled: true });
 
-        await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-        await waitFor(() => expect(result.current.loadingQueryHistory).toBe(false));
+        await waitFor(() => expect(result.current.historyHasNextPage).toBe(true));
+        const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit];
+        expect(url).toBe('/api/queries/history/search');
+        expect(options.method).toBe('POST');
+        expect(JSON.parse(String(options.body))).toMatchObject({
+            search: 'event_type',
+            actor: 'analyst',
+            datasourceId: 'starrocks-prod-adhoc',
+            cursor: null,
+            pageSize: 10
+        });
 
-        const [requestUrl, requestOptions] = fetchMock.mock.calls[0] as [string, RequestInit];
-        const params = new URL(requestUrl, 'https://dwarvenpick.test').searchParams;
-        expect(params.get('datasourceId')).toBe('starrocks-prod-adhoc');
-        expect(params.get('status')).toBe('SUCCEEDED');
-        expect(params.get('from')).toBe(new Date('2026-07-01T08:00').toISOString());
-        expect(params.get('to')).toBe(new Date('2026-07-04T18:30').toISOString());
-        expect(params.get('limit')).toBe('3');
-        expect(params.get('offset')).toBe('2');
-        expect(params.get('sort')).toBe('oldest');
-        expect(requestOptions).toMatchObject({ method: 'GET', credentials: 'include' });
-        expect(requestOptions.signal).toBeTruthy();
-        expect(result.current.historyHasNextPage).toBe(true);
-        expect(result.current.sortedQueryHistoryEntries.map((entry) => entry.executionId)).toEqual([
-            'exec-old',
-            'exec-new'
-        ]);
-
-        rerender({ enabled: true });
-        expect(fetchMock).toHaveBeenCalledTimes(1);
-
-        act(() => result.current.setHistoryStatusFilter('FAILED'));
+        act(() => result.current.setHistoryPageIndex(1));
         await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+        expect(JSON.parse(String(fetchMock.mock.calls[1][1].body)).cursor).toEqual(cursor);
         await waitFor(() => expect(result.current.loadingQueryHistory).toBe(false));
-        expect(onError).not.toHaveBeenCalled();
+        act(() => result.current.changeHistoryStatusFilter('FAILED'));
+        expect(result.current.historyPageIndex).toBe(0);
+        await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+        expect(JSON.parse(String(fetchMock.mock.calls[2][1].body)).cursor).toBeNull();
     });
 
     it('forwards friendly errors and always clears loading state', async () => {
@@ -126,6 +106,7 @@ describe('useQueryHistory', () => {
             useQueryHistory({
                 enabled: true,
                 fetchImpl: fetchMock,
+                fetchCsrfToken,
                 readFriendlyError,
                 onError
             })
@@ -153,59 +134,25 @@ describe('useQueryHistory', () => {
                 });
                 return firstRequest;
             })
-            .mockResolvedValueOnce(jsonResponse(latestRows));
+            .mockResolvedValueOnce(jsonResponse({ entries: latestRows, nextCursor: null }));
         const onError = vi.fn();
         const readFriendlyError = vi.fn();
         const { result } = renderHook(() =>
             useQueryHistory({
                 enabled: true,
                 fetchImpl: fetchMock,
+                fetchCsrfToken,
                 readFriendlyError,
                 onError
             })
         );
 
         await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-        act(() => result.current.setHistoryDatasourceFilter('starrocks-prod-adhoc'));
+        act(() => result.current.changeHistoryDatasourceFilter('starrocks-prod-adhoc'));
 
         await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
         await waitFor(() => expect(result.current.loadingQueryHistory).toBe(false));
         expect(result.current.sortedQueryHistoryEntries[0]?.executionId).toBe('exec-latest');
         expect(onError).not.toHaveBeenCalled();
-    });
-
-    it('resets server pagination for every filter, sort, and page-size action', async () => {
-        const fetchMock = vi.fn().mockResolvedValue(jsonResponse([]));
-        const readFriendlyError = vi.fn();
-        const onError = vi.fn();
-        const { result } = renderHook(() =>
-            useQueryHistory({
-                enabled: true,
-                fetchImpl: fetchMock,
-                readFriendlyError,
-                onError
-            })
-        );
-        await waitFor(() => expect(result.current.loadingQueryHistory).toBe(false));
-
-        const assertReset = async (action: () => void) => {
-            act(() => {
-                result.current.setHistoryPageIndex(3);
-            });
-            expect(result.current.historyPageIndex).toBe(3);
-            act(action);
-            expect(result.current.historyPageIndex).toBe(0);
-            await waitFor(() => expect(result.current.loadingQueryHistory).toBe(false));
-        };
-
-        await assertReset(() =>
-            result.current.changeHistoryDatasourceFilter('starrocks-prod-adhoc')
-        );
-        await assertReset(() => result.current.changeHistoryStatusFilter('FAILED'));
-        await assertReset(() => result.current.changeHistoryFromFilter('2026-07-01T00:00'));
-        await assertReset(() => result.current.changeHistoryToFilter('2026-07-02T00:00'));
-        await assertReset(() => result.current.changeHistoryPageSize(10));
-        await assertReset(() => result.current.toggleHistorySortOrder());
-        await assertReset(() => result.current.clearHistoryFilters());
     });
 });

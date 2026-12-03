@@ -56,6 +56,8 @@ const renderQueryHistorySection = (
             pageIndex={0}
             pageSize={100}
             hasNextPage={false}
+            search=""
+            onSearchChange={vi.fn()}
             onPageIndexChange={vi.fn()}
             onPageSizeChange={vi.fn()}
             onOpenEntry={vi.fn()}
@@ -73,16 +75,26 @@ afterEach(() => {
 });
 
 describe('QueryHistorySection', () => {
-    it('shows the submitting user by default and searches it on the current page', () => {
+    it('shows the submitting user and sends history filters to the server workflow', () => {
         const connection = 'starrocks-production-very-long-connection-name';
-        renderQueryHistorySection({ entries: [{ ...historyEntry, datasourceId: connection }] });
+        const onSearchChange = vi.fn();
+        const onActorFilterChange = vi.fn();
+        renderQueryHistorySection({
+            entries: [{ ...historyEntry, datasourceId: connection }],
+            onSearchChange,
+            onActorFilterChange
+        });
         expect(screen.getByRole('columnheader', { name: 'User' })).toBeInTheDocument();
         expect(screen.getByTitle('analyst')).toBeVisible();
         expect(screen.getByTitle(connection)).toHaveClass('history-cell-text');
-        fireEvent.change(screen.getByLabelText('Search current history page'), {
+        fireEvent.change(screen.getByLabelText('Search query history'), {
             target: { value: 'analyst' }
         });
-        expect(screen.getByText('1 of 1 loaded queries')).toBeInTheDocument();
+        expect(onSearchChange).toHaveBeenCalledWith('analyst');
+        fireEvent.change(screen.getByLabelText('Filter by username'), {
+            target: { value: 'analyst' }
+        });
+        expect(onActorFilterChange).toHaveBeenCalledWith('analyst');
         expect(screen.getByRole('button', { name: /^Inspect query:/ })).toBeVisible();
     });
 
@@ -92,28 +104,6 @@ describe('QueryHistorySection', () => {
         fireEvent.click(screen.getByRole('button', { name: /^Inspect query:/ }));
         expect(screen.getByText('Justification')).toBeInTheDocument();
         expect(screen.getByText('TOPS-123 maintenance window')).toBeInTheDocument();
-    });
-
-    it('searches only visible page data and never searches redacted SQL', () => {
-        renderQueryHistorySection({
-            entries: [
-                historyEntry,
-                {
-                    ...historyEntry,
-                    executionId: 'redacted',
-                    queryTextRedacted: true,
-                    queryText: 'secret_value'
-                }
-            ]
-        });
-        fireEvent.change(screen.getByLabelText('Search current history page'), {
-            target: { value: 'secret_value' }
-        });
-        expect(screen.getByText('0 of 2 loaded queries')).toBeInTheDocument();
-        fireEvent.change(screen.getByLabelText('Search current history page'), {
-            target: { value: 'campaignID' }
-        });
-        expect(screen.getByText('1 of 2 loaded queries')).toBeInTheDocument();
     });
 
     it('inspects SQL beside the table and returns focus to the query on close', () => {
@@ -164,6 +154,8 @@ describe('QueryHistorySection', () => {
                 pageIndex={0}
                 pageSize={100}
                 hasNextPage={false}
+                search=""
+                onSearchChange={vi.fn()}
                 onPageIndexChange={vi.fn()}
                 onPageSizeChange={vi.fn()}
                 onOpenEntry={onOpenEntry}
@@ -207,6 +199,8 @@ describe('QueryHistorySection', () => {
                 pageIndex={0}
                 pageSize={100}
                 hasNextPage={false}
+                search=""
+                onSearchChange={vi.fn()}
                 onPageIndexChange={vi.fn()}
                 onPageSizeChange={vi.fn()}
                 onOpenEntry={vi.fn()}

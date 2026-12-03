@@ -1,202 +1,167 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { sortQueryHistoryEntries, type SortOrder } from './useHistoryAuditFilters';
-import type { QueryHistoryEntryResponse } from './types';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { SortOrder } from './useHistoryAuditFilters';
+import type { CsrfTokenResponse, QueryHistoryEntryResponse } from './types';
 import { toIsoTimestamp } from './utils';
 
 type UseQueryHistoryOptions = {
     enabled: boolean;
     fetchImpl?: typeof fetch;
+    fetchCsrfToken: () => Promise<CsrfTokenResponse>;
     readFriendlyError: (response: Response) => Promise<string>;
     onError?: (message: string) => void;
 };
 
+type HistoryCursor = { submittedAt: string; executionId: string };
+type HistoryPage = { entries: QueryHistoryEntryResponse[]; nextCursor: HistoryCursor | null };
+
+const firstPage: Array<HistoryCursor | null> = [null];
+const emptyPage: HistoryPage = { entries: [], nextCursor: null };
+const emptyFilters = { datasource: '', status: '', from: '', to: '', search: '', actor: '' };
+
 export const useQueryHistory = ({
     enabled,
     fetchImpl = fetch,
+    fetchCsrfToken,
     readFriendlyError,
     onError
 }: UseQueryHistoryOptions) => {
-    const [queryHistoryEntries, setQueryHistoryEntries] = useState<QueryHistoryEntryResponse[]>([]);
+    const [page, setPage] = useState<HistoryPage>(emptyPage);
     const [loadingQueryHistory, setLoadingQueryHistory] = useState(false);
     const [queryHistoryError, setQueryHistoryError] = useState('');
-    const [historyDatasourceFilter, setHistoryDatasourceFilter] = useState('');
-    const [historyStatusFilter, setHistoryStatusFilter] = useState('');
-    const [historyFromFilter, setHistoryFromFilter] = useState('');
-    const [historyToFilter, setHistoryToFilter] = useState('');
+    const [filters, setFilters] = useState(emptyFilters);
     const [historySortOrder, setHistorySortOrder] = useState<SortOrder>('newest');
-    const [historyPageIndex, setHistoryPageIndex] = useState(0);
+    const [cursors, setCursors] = useState(firstPage);
     const [historyPageSize, setHistoryPageSize] = useState(100);
-    const [historyTotalCount, setHistoryTotalCount] = useState<number | null>(null);
-    const [historyHasNextPage, setHistoryHasNextPage] = useState(false);
-    const activeRequestRef = useRef<AbortController | null>(null);
-    const requestSequenceRef = useRef(0);
+    const activeRequest = useRef<AbortController | null>(null);
 
     const loadQueryHistory = useCallback(async () => {
-        if (!enabled) {
-            return;
-        }
+        if (!enabled) return;
 
-        activeRequestRef.current?.abort();
+        activeRequest.current?.abort();
         const controller = new AbortController();
-        const requestSequence = requestSequenceRef.current + 1;
-        requestSequenceRef.current = requestSequence;
-        activeRequestRef.current = controller;
+        activeRequest.current = controller;
         setLoadingQueryHistory(true);
         setQueryHistoryError('');
-        setHistoryTotalCount(null);
-
         try {
-            const queryParams = new URLSearchParams();
-            if (historyDatasourceFilter.trim()) {
-                queryParams.set('datasourceId', historyDatasourceFilter.trim());
-            }
-            if (historyStatusFilter.trim()) {
-                queryParams.set('status', historyStatusFilter.trim());
-            }
+            const csrf = await fetchCsrfToken();
+            if (controller.signal.aborted) return;
 
-            const fromIso = toIsoTimestamp(historyFromFilter);
-            if (fromIso) {
-                queryParams.set('from', fromIso);
-            }
-            const toIso = toIsoTimestamp(historyToFilter);
-            if (toIso) {
-                queryParams.set('to', toIso);
-            }
-            queryParams.set('limit', String(historyPageSize + 1));
-            queryParams.set('offset', String(historyPageIndex * historyPageSize));
-            queryParams.set('sort', historySortOrder);
-            queryParams.set('includeTotal', 'true');
-
-            const response = await fetchImpl(`/api/queries/history?${queryParams.toString()}`, {
-                method: 'GET',
+            const response = await fetchImpl('/api/queries/history/search', {
+                method: 'POST',
                 credentials: 'include',
-                signal: controller.signal
+                signal: controller.signal,
+                headers: { 'Content-Type': 'application/json', [csrf.headerName]: csrf.token },
+                body: JSON.stringify({
+                    datasourceId: filters.datasource.trim(),
+                    status: filters.status.trim(),
+                    from: toIsoTimestamp(filters.from) || null,
+                    to: toIsoTimestamp(filters.to) || null,
+                    search: filters.search.trim(),
+                    actor: filters.actor.trim(),
+                    cursor: cursors.at(-1),
+                    pageSize: historyPageSize,
+                    sort: historySortOrder
+                })
             });
-            if (!response.ok) {
-                throw new Error(await readFriendlyError(response));
-            }
+            if (!response.ok) throw new Error(await readFriendlyError(response));
 
-            const payload = (await response.json()) as QueryHistoryEntryResponse[];
-            if (requestSequence !== requestSequenceRef.current) {
-                return;
-            }
-
-            const totalHeader = response.headers?.get('X-Total-Count');
-            const total = totalHeader ? Number(totalHeader) : NaN;
-            setHistoryTotalCount(Number.isSafeInteger(total) && total >= 0 ? total : null);
-            const rows = Array.isArray(payload) ? payload : [];
-            setHistoryHasNextPage(rows.length > historyPageSize);
-            setQueryHistoryEntries(rows.slice(0, historyPageSize));
+            const payload = (await response.json()) as HistoryPage;
+            if (!controller.signal.aborted) setPage(payload);
         } catch (error) {
-            if (controller.signal.aborted || requestSequence !== requestSequenceRef.current) {
-                return;
-            }
-
+            if (controller.signal.aborted) return;
             const message =
                 error instanceof Error ? error.message : 'Failed to load query history.';
             setQueryHistoryError(message);
             onError?.(message);
         } finally {
-            if (requestSequence === requestSequenceRef.current) {
-                activeRequestRef.current = null;
+            if (activeRequest.current === controller) {
+                activeRequest.current = null;
                 setLoadingQueryHistory(false);
             }
         }
     }, [
+        cursors,
         enabled,
+        fetchCsrfToken,
         fetchImpl,
-        historyDatasourceFilter,
-        historyFromFilter,
-        historyPageIndex,
+        filters,
         historyPageSize,
         historySortOrder,
-        historyStatusFilter,
-        historyToFilter,
         onError,
         readFriendlyError
     ]);
 
     useEffect(() => {
         if (!enabled) {
-            activeRequestRef.current?.abort();
-            requestSequenceRef.current += 1;
-            activeRequestRef.current = null;
             setLoadingQueryHistory(false);
-            return undefined;
+            return;
         }
-
-        void loadQueryHistory();
+        // Search fields are updated as the user types.
+        const timer = window.setTimeout(() => void loadQueryHistory(), 250);
         return () => {
-            activeRequestRef.current?.abort();
-            requestSequenceRef.current += 1;
-            activeRequestRef.current = null;
+            window.clearTimeout(timer);
+            activeRequest.current?.abort();
+            activeRequest.current = null;
         };
     }, [enabled, loadQueryHistory]);
 
-    const sortedQueryHistoryEntries = useMemo(
-        () => sortQueryHistoryEntries(queryHistoryEntries, historySortOrder),
-        [historySortOrder, queryHistoryEntries]
-    );
+    const resetPage = () => {
+        setCursors(firstPage);
+        setPage(emptyPage);
+    };
 
-    const changeHistoryDatasourceFilter = useCallback((value: string) => {
-        setHistoryPageIndex(0);
-        setHistoryDatasourceFilter(value);
-    }, []);
-    const changeHistoryStatusFilter = useCallback((value: string) => {
-        setHistoryPageIndex(0);
-        setHistoryStatusFilter(value);
-    }, []);
-    const changeHistoryFromFilter = useCallback((value: string) => {
-        setHistoryPageIndex(0);
-        setHistoryFromFilter(value);
-    }, []);
-    const changeHistoryToFilter = useCallback((value: string) => {
-        setHistoryPageIndex(0);
-        setHistoryToFilter(value);
-    }, []);
-    const changeHistoryPageSize = useCallback((value: number) => {
-        setHistoryPageIndex(0);
-        setHistoryPageSize(value);
-    }, []);
-    const toggleHistorySortOrder = useCallback(() => {
-        setHistoryPageIndex(0);
-        setHistorySortOrder((current) => (current === 'newest' ? 'oldest' : 'newest'));
-    }, []);
-    const clearHistoryFilters = useCallback(() => {
-        setHistoryPageIndex(0);
-        setHistoryDatasourceFilter('');
-        setHistoryStatusFilter('');
-        setHistoryFromFilter('');
-        setHistoryToFilter('');
-    }, []);
+    const changeHistoryFilter = (key: keyof typeof emptyFilters, value: string) => {
+        if (filters[key] === value) return;
+        resetPage();
+        setFilters((previous) => ({ ...previous, [key]: value }));
+    };
+
+    const setHistoryPageIndex = (index: number) => {
+        if (loadingQueryHistory || index < 0) return;
+        if (index < cursors.length - 1) {
+            setPage(emptyPage);
+            setCursors(cursors.slice(0, index + 1));
+        } else if (index === cursors.length && page.nextCursor) {
+            setPage(emptyPage);
+            setCursors([...cursors, page.nextCursor]);
+        }
+    };
 
     return {
-        changeHistoryDatasourceFilter,
-        changeHistoryFromFilter,
-        changeHistoryPageSize,
-        changeHistoryStatusFilter,
-        changeHistoryToFilter,
-        clearHistoryFilters,
-        historyDatasourceFilter,
-        historyFromFilter,
-        historyHasNextPage,
-        historyTotalCount,
-        historyPageIndex,
+        changeHistoryDatasourceFilter: (value: string) => changeHistoryFilter('datasource', value),
+        changeHistoryFromFilter: (value: string) => changeHistoryFilter('from', value),
+        changeHistoryStatusFilter: (value: string) => changeHistoryFilter('status', value),
+        changeHistoryToFilter: (value: string) => changeHistoryFilter('to', value),
+        changeHistorySearch: (value: string) => changeHistoryFilter('search', value),
+        changeHistoryActor: (value: string) => changeHistoryFilter('actor', value),
+        changeHistoryPageSize: (value: number) => {
+            if (historyPageSize === value) return;
+            resetPage();
+            setHistoryPageSize(value);
+        },
+        clearHistoryFilters: () => {
+            if (filters === emptyFilters && cursors === firstPage) return;
+            resetPage();
+            setFilters(emptyFilters);
+        },
+        historyDatasourceFilter: filters.datasource,
+        historyFromFilter: filters.from,
+        historyStatusFilter: filters.status,
+        historyToFilter: filters.to,
+        historySearch: filters.search,
+        historyActor: filters.actor,
+        historyHasNextPage: page.nextCursor != null,
+        historyPageIndex: cursors.length - 1,
         historyPageSize,
-        queryHistoryError,
         historySortOrder,
-        historyStatusFilter,
-        historyToFilter,
         loadQueryHistory,
         loadingQueryHistory,
-        setHistoryDatasourceFilter,
-        setHistoryFromFilter,
+        queryHistoryError,
         setHistoryPageIndex,
-        setHistoryPageSize,
-        setHistorySortOrder,
-        setHistoryStatusFilter,
-        setHistoryToFilter,
-        sortedQueryHistoryEntries,
-        toggleHistorySortOrder
+        sortedQueryHistoryEntries: page.entries,
+        toggleHistorySortOrder: () => {
+            resetPage();
+            setHistorySortOrder((previous) => (previous === 'newest' ? 'oldest' : 'newest'));
+        }
     };
 };

@@ -31,7 +31,10 @@ type QueryHistorySectionProps = {
     pageIndex: number;
     pageSize: number;
     hasNextPage: boolean;
-    totalCount?: number | null;
+    search: string;
+    onSearchChange: (value: string) => void;
+    actorFilter?: string;
+    onActorFilterChange?: (value: string) => void;
     onPageIndexChange: (value: number) => void;
     onPageSizeChange: (value: number) => void;
     onOpenEntry: (entry: QueryHistoryEntryResponse, rerun: boolean) => void;
@@ -114,35 +117,34 @@ export default function QueryHistorySection({
     pageIndex,
     pageSize,
     hasNextPage,
-    totalCount = null,
+    search,
+    onSearchChange,
+    actorFilter,
+    onActorFilterChange,
     onPageIndexChange,
     onPageSizeChange,
     onOpenEntry
 }: QueryHistorySectionProps) {
-    const [search, setSearch] = useState('');
     const [selectedId, setSelectedId] = useState('');
     const selectedTrigger = useRef<HTMLButtonElement | null>(null);
-    const term = search.trim().toLowerCase();
-    const filteredEntries = entries.filter((entry) =>
-        [
-            entry.datasourceId,
-            entry.actor,
-            entry.status,
-            entry.justification,
-            entry.queryTextRedacted ? '' : entry.queryText
-        ]
-            .join(' ')
-            .toLowerCase()
-            .includes(term)
-    );
-    const selected = filteredEntries.find((entry) => entry.executionId === selectedId);
+    const selected = entries.find((entry) => entry.executionId === selectedId);
     const dateFiltered = Boolean(fromFilter || toFilter);
-    const hasFilters = Boolean(term || datasourceFilter || statusFilter || dateFiltered);
+    const hasFilters = Boolean(
+        search || actorFilter || datasourceFilter || statusFilter || dateFiltered
+    );
 
     useEffect(() => {
-        setSearch('');
         setSelectedId('');
-    }, [pageIndex, pageSize, datasourceFilter, statusFilter, fromFilter, toFilter]);
+    }, [
+        pageIndex,
+        pageSize,
+        datasourceFilter,
+        statusFilter,
+        fromFilter,
+        toFilter,
+        search,
+        actorFilter
+    ]);
 
     const closeDetails = () => {
         setSelectedId('');
@@ -158,13 +160,11 @@ export default function QueryHistorySection({
                 <label className="inspection-search">
                     <IconGlyph icon="search" />
                     <input
-                        aria-label="Search current history page"
-                        placeholder="Search this page"
+                        aria-label="Search query history"
+                        placeholder="Search history"
+                        maxLength={160}
                         value={search}
-                        onChange={(event) => {
-                            setSearch(event.target.value);
-                            setSelectedId('');
-                        }}
+                        onChange={(event) => onSearchChange(event.target.value)}
                     />
                 </label>
                 <HistoryDisclosure
@@ -212,12 +212,22 @@ export default function QueryHistorySection({
                     searchable={false}
                     items={statusOptions}
                 />
+                {onActorFilterChange && (
+                    <label className="inspection-search history-actor-filter">
+                        <input
+                            type="search"
+                            aria-label="Filter by username"
+                            placeholder="Username"
+                            value={actorFilter ?? ''}
+                            onChange={(event) => onActorFilterChange(event.target.value)}
+                        />
+                    </label>
+                )}
                 {hasFilters && (
                     <button
                         type="button"
                         className="history-clear"
                         onClick={() => {
-                            setSearch('');
                             setSelectedId('');
                             onClearFilters();
                         }}
@@ -236,8 +246,8 @@ export default function QueryHistorySection({
                         icon="download"
                         label="Export CSV"
                         title="Export visible history as CSV"
-                        onClick={() => exportHistory(filteredEntries, pageIndex)}
-                        disabled={filteredEntries.length === 0}
+                        onClick={() => exportHistory(entries, pageIndex)}
+                        disabled={entries.length === 0}
                     />
                 </div>
             </div>
@@ -289,7 +299,7 @@ export default function QueryHistorySection({
                             </tr>
                         </thead>
                         <tbody>
-                            {filteredEntries.map((entry) => {
+                            {entries.map((entry) => {
                                 const current = selectedId === entry.executionId;
                                 const text = historyQueryText(entry).trimStart();
                                 const preview = text.slice(0, 320).replace(/\s+/g, ' ').trimEnd();
@@ -357,7 +367,7 @@ export default function QueryHistorySection({
                                     </tr>
                                 );
                             })}
-                            {filteredEntries.length === 0 && (
+                            {entries.length === 0 && (
                                 <tr>
                                     <td colSpan={5}>
                                         {loadingQueryHistory && entries.length === 0
@@ -380,23 +390,15 @@ export default function QueryHistorySection({
             </div>
             <footer className="inspection-footer query-history-footer">
                 <span>
-                    {term
-                        ? `${filteredEntries.length} of ${entries.length} loaded queries`
-                        : entries.length
-                          ? `Showing ${pageIndex * pageSize + 1}–${pageIndex * pageSize + entries.length}${totalCount !== null ? ` of ${totalCount}` : hasNextPage ? ' · More available' : ''}`
-                          : '0 queries'}
+                    {entries.length
+                        ? `Showing ${pageIndex * pageSize + 1}–${pageIndex * pageSize + entries.length}${hasNextPage ? ' · More available' : ''}`
+                        : '0 queries'}
                 </span>
                 {(pageIndex > 0 || hasNextPage) && (
                     <CompactPagination
                         label="Query history pages"
                         pageIndex={pageIndex}
-                        totalPages={
-                            totalCount !== null
-                                ? Math.max(1, Math.ceil(totalCount / pageSize))
-                                : !hasNextPage
-                                  ? pageIndex + 1
-                                  : null
-                        }
+                        totalPages={hasNextPage ? null : pageIndex + 1}
                         hasNextPage={hasNextPage}
                         disabled={loadingQueryHistory}
                         onPageChange={onPageIndexChange}

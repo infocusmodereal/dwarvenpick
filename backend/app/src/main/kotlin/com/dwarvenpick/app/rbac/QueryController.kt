@@ -17,6 +17,9 @@ import com.dwarvenpick.app.query.QueryExecutionProperties
 import com.dwarvenpick.app.query.QueryExecutionRequest
 import com.dwarvenpick.app.query.QueryExecutionStatus
 import com.dwarvenpick.app.query.QueryExportLimitExceededException
+import com.dwarvenpick.app.query.QueryHistoryFilter
+import com.dwarvenpick.app.query.QueryHistoryPosition
+import com.dwarvenpick.app.query.QueryHistorySearchRequest
 import com.dwarvenpick.app.query.QueryHistorySortOrder
 import com.dwarvenpick.app.query.QueryIdempotencyConflictException
 import com.dwarvenpick.app.query.QueryInvalidPageTokenException
@@ -371,12 +374,7 @@ class QueryController(
                 status?.trim()?.takeIf { it.isNotBlank() }?.let { value ->
                     QueryExecutionStatus.valueOf(value.uppercase())
                 }
-            val sortOrder =
-                when (sort?.trim()?.lowercase()) {
-                    null, "", "newest", "desc", "descending" -> QueryHistorySortOrder.NEWEST
-                    "oldest", "asc", "ascending" -> QueryHistorySortOrder.OLDEST
-                    else -> throw IllegalArgumentException("sort must be newest or oldest.")
-                }
+            val sortOrder = parseHistorySort(sort)
 
             val history =
                 queryExecutionManager.listHistory(
@@ -410,6 +408,58 @@ class QueryController(
             ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ErrorResponse(ex.message ?: "Bad request."))
         }
     }
+
+    @PostMapping("/history/search")
+    fun searchHistory(
+        @RequestBody request: QueryHistorySearchRequest,
+        authentication: Authentication,
+    ): ResponseEntity<Any> {
+        val principal = authenticatedPrincipalResolver.resolve(authentication)
+        return try {
+            val from = parseInstantParam("from", request.from)
+            val to = parseInstantParam("to", request.to)
+            require(from == null || to == null || !from.isAfter(to)) { "from must be less than or equal to to." }
+            require(request.pageSize in 1..1000) { "pageSize must be between 1 and 1000." }
+            require((request.search?.length ?: 0) <= 160) { "Search can contain up to 160 characters." }
+            val position =
+                request.cursor?.let {
+                    val submittedAt = parseInstantParam("cursor.submittedAt", it.submittedAt)
+                    require(submittedAt != null && it.executionId.isNotBlank() && it.executionId.length <= 36) {
+                        "Invalid history cursor."
+                    }
+                    QueryHistoryPosition(submittedAt, it.executionId)
+                }
+            val filter =
+                QueryHistoryFilter(
+                    actor = principal.username,
+                    isSystemAdmin = principal.roles.contains("SYSTEM_ADMIN"),
+                    datasourceId = request.datasourceId,
+                    status =
+                        request.status
+                            ?.trim()
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { QueryExecutionStatus.valueOf(it.uppercase()) },
+                    from = from,
+                    to = to,
+                    limit = request.pageSize,
+                    offset = 0,
+                    actorFilter = request.actor,
+                    sortOrder = parseHistorySort(request.sort),
+                    search = request.search,
+                    after = position,
+                )
+            ResponseEntity.ok(queryExecutionManager.searchHistory(filter))
+        } catch (ex: IllegalArgumentException) {
+            ResponseEntity.badRequest().body(ErrorResponse(ex.message ?: "Bad request."))
+        }
+    }
+
+    private fun parseHistorySort(sort: String?): QueryHistorySortOrder =
+        when (sort?.trim()?.lowercase()) {
+            null, "", "newest", "desc", "descending" -> QueryHistorySortOrder.NEWEST
+            "oldest", "asc", "ascending" -> QueryHistorySortOrder.OLDEST
+            else -> throw IllegalArgumentException("sort must be newest or oldest.")
+        }
 
     private fun handleQueryErrors(action: () -> ResponseEntity<Any>): ResponseEntity<Any> =
         try {

@@ -65,6 +65,32 @@ class QueryHistoryRepository(
             predicates.add("submitted_at <= :to")
             parameters.addValue("to", filter.to.toTimestamp())
         }
+        filter.search?.trim()?.takeIf { it.isNotEmpty() }?.let { term ->
+            val escaped =
+                term
+                    .lowercase(java.util.Locale.ROOT)
+                    .replace("!", "!!")
+                    .replace("%", "!%")
+                    .replace("_", "!_")
+            predicates.add(
+                """
+                (LOWER(actor) LIKE :search ESCAPE '!'
+                    OR LOWER(datasource_id) LIKE :search ESCAPE '!'
+                    OR LOWER(status) LIKE :search ESCAPE '!'
+                    OR LOWER(justification) LIKE :search ESCAPE '!'
+                    OR (query_text_redacted = FALSE AND LOWER(query_text) LIKE :search ESCAPE '!'))
+                """.trimIndent(),
+            )
+            parameters.addValue("search", "%$escaped%")
+        }
+        filter.after?.let { cursor ->
+            val comparison = if (filter.sortOrder == QueryHistorySortOrder.NEWEST) "<" else ">"
+            predicates.add(
+                "(submitted_at $comparison :cursorTime OR (submitted_at = :cursorTime AND execution_id $comparison :cursorId))",
+            )
+            parameters.addValue("cursorTime", cursor.submittedAt.toTimestamp())
+            parameters.addValue("cursorId", cursor.executionId)
+        }
         val whereClause =
             predicates
                 .takeIf { it.isNotEmpty() }

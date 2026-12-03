@@ -138,6 +138,10 @@ table column. Older saved results without that marker retain their table view.
 - History retention is controlled by `dwarvenpick.query.history-retention-days`.
 - Optional SQL text redaction is controlled by `dwarvenpick.query.query-text-redaction-days`.
 
+- Query History searches across retained entries you can view. Administrators can filter by exact
+  username. Search respects query text redaction. Pages follow submission time and execution ID
+  as new queries finish. The CSV action exports the current page.
+
 ## Audit Events (SYSTEM_ADMIN)
 
 - Filter audit events by action/actor/outcome/time range and sort by newest/oldest.

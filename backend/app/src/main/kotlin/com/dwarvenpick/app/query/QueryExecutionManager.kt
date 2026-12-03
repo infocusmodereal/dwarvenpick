@@ -633,6 +633,16 @@ class QueryExecutionManager(
         return queryHistoryRepository.list(filter).map { historyRecord -> historyRecord.toResponse() }
     }
 
+    fun searchHistory(filter: QueryHistoryFilter): QueryHistoryPageResponse {
+        val records = queryHistoryRepository.list(filter.copy(limit = filter.limit + 1))
+        val entries = records.take(filter.limit).map { it.toResponse() }
+        val nextCursor =
+            entries.lastOrNull()?.takeIf { records.size > entries.size }?.let {
+                QueryHistoryCursor(it.submittedAt, it.executionId)
+            }
+        return QueryHistoryPageResponse(entries, nextCursor)
+    }
+
     fun countHistory(
         actor: String,
         isSystemAdmin: Boolean,
