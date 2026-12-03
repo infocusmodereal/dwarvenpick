@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -334,14 +334,14 @@ test('streamResults rejects unsupported formats before fetching results', async 
 test('streamCsvExport removes a partial output file when the backend stream fails', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'dwarvenpick-cli-export-'));
   const outputPath = join(directory, 'results.csv');
-  const body = Readable.from(
-    (async function* () {
-      yield Buffer.from('id\n1\n');
-      throw new Error('backend stream failed');
-    })(),
-  );
   const client = {
     async exportCsv() {
+      const body = Readable.from(
+        (async function* () {
+          yield Buffer.from('id\n1\n');
+          throw new Error('backend stream failed');
+        })(),
+      );
       return { body };
     },
   };
@@ -352,6 +352,13 @@ test('streamCsvExport removes a partial output file when the backend stream fail
       /backend stream failed/,
     );
     await assert.rejects(() => readFile(outputPath), /ENOENT/);
+
+    await writeFile(outputPath, 'previous export');
+    await assert.rejects(
+      () => streamCsvExport(client, 'exec-stream', { outputPath }, recordingStreams([])),
+      /backend stream failed/,
+    );
+    assert.equal(await readFile(outputPath, 'utf8'), 'previous export');
   } finally {
     await rm(directory, { force: true, recursive: true });
   }
