@@ -186,7 +186,7 @@ The editor shortcut help uses compact action/key rows for statement or selection
 
 SQL validation feedback appears beside **Validate SQL**, separately from query results. Successful validation confirms the statement or selection; failures show the engine diagnostic and line/column when available. Dismiss with Escape, the close button, or a click outside. Editing SQL or changing tabs or execution context clears the feedback, and outdated responses are ignored.
 
-Audit Events keeps server filters for action, actor, outcome and time range together. **Search loaded events** searches only the loaded batch (up to the latest 200 matching events), including detail values. Expand **View details** for structured fields. Pagination and CSV export operate on the current loaded view; CSV exports the current page. Sorting changes the order of loaded events.
+Audit Events groups search, date range, action, actor, and outcome in one toolbar. **Search loaded events** matches detail values in the loaded batch of up to 200 events. Select a row to inspect its structured fields in the side panel. Use the **Timestamp** header to change the sort order. **Export CSV** downloads the current page.
 
 Query History groups date, connection, status, search, and the admin-only user filter in one toolbar. Search excludes redacted SQL and stays active while paging or changing other filters. Select a query to see its SQL, profile, diagnostics and execution metadata next to the table. **Open in editor** loads the SQL without executing it. **Rerun** is available under the query actions for entries with visible SQL. **Export CSV** includes the matching rows on the current page.
 

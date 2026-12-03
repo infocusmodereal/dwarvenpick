@@ -1,18 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { copyQueryText, historyQueryText } from '../historyQueryText';
 import type { QueryHistoryEntryResponse } from '../types';
-import { formatExecutionTimestamp, toStatusToneClass } from '../utils';
+import { formatExecutionTimestamp } from '../utils';
+import HistoryDetailsPanel from './HistoryDetailsPanel';
 import HistoryDisclosure from './HistoryDisclosure';
+import { HistoryStatus } from './HistoryTableControls';
 import InlineNotice from './InlineNotice';
 import { EditorTabMenuIcon, IconButton, LabeledActionButton } from './WorkbenchIcons';
-
-export function QueryHistoryStatus({ status }: { status: string }) {
-    return (
-        <span className={`${toStatusToneClass(status)} history-status`}>
-            {status.toLowerCase()}
-        </span>
-    );
-}
 
 export default function QueryHistoryDetails({
     entry,
@@ -23,15 +17,10 @@ export default function QueryHistoryDetails({
     onClose: () => void;
     onOpenEntry: (entry: QueryHistoryEntryResponse, rerun: boolean) => void;
 }) {
-    const panel = useRef<HTMLElement>(null);
     const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
     const canUseQuery = Boolean(entry.queryText && !entry.queryTextRedacted);
     const sql = historyQueryText(entry);
     const diagnosis = entry.errorSummary || (entry.status === 'CANCELED' ? entry.message : '');
-
-    useEffect(() => {
-        panel.current?.focus({ preventScroll: true });
-    }, []);
 
     useEffect(() => {
         if (copyStatus === 'idle') return;
@@ -49,22 +38,9 @@ export default function QueryHistoryDetails({
     };
 
     return (
-        <aside
-            ref={panel}
-            tabIndex={-1}
-            className="query-history-details"
-            id="query-history-details"
-            aria-labelledby="query-history-detail-heading"
-            onKeyDown={(event) => {
-                if (event.key === 'Escape') onClose();
-            }}
-        >
-            <header className="history-detail-heading">
-                <h3 id="query-history-detail-heading">Execution details</h3>
-                <IconButton icon="close" title="Close details" onClick={onClose} />
-            </header>
+        <HistoryDetailsPanel id="query-history-details" title="Execution details" onClose={onClose}>
             <div className="history-detail-summary">
-                <QueryHistoryStatus status={entry.status} />
+                <HistoryStatus status={entry.status} />
                 {typeof entry.durationMs === 'number' && (
                     <span>{entry.durationMs.toLocaleString()} ms</span>
                 )}
@@ -162,6 +138,6 @@ export default function QueryHistoryDetails({
                     )}
                 </dl>
             </details>
-        </aside>
+        </HistoryDetailsPanel>
     );
 }

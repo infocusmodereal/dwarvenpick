@@ -1,14 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import CompactPagination from '../components/CompactPagination';
 import HistoryActorPicker from '../components/HistoryActorPicker';
-import HistoryDisclosure from '../components/HistoryDisclosure';
+import {
+    HistoryDateFilter,
+    HistoryPageSize,
+    HistorySortHeader,
+    HistoryStatus,
+    HistoryTimestamp
+} from '../components/HistoryTableControls';
 import InlineNotice from '../components/InlineNotice';
-import QueryHistoryDetails, { QueryHistoryStatus } from '../components/QueryHistoryDetails';
+import QueryHistoryDetails from '../components/QueryHistoryDetails';
 import SearchablePicker from '../components/SearchablePicker';
 import { IconButton, IconGlyph, LabeledActionButton } from '../components/WorkbenchIcons';
 import { downloadCsv, toCsv } from '../csvDownload';
 import { historyQueryText } from '../historyQueryText';
-import { sortDownIcon, sortUpIcon } from '../icons';
 import type { CatalogDatasourceResponse, QueryHistoryEntryResponse } from '../types';
 
 type QueryHistorySectionProps = {
@@ -49,24 +54,8 @@ const statusOptions = [
     { value: 'FAILED', label: 'Failed' },
     { value: 'CANCELED', label: 'Canceled' }
 ];
-const pageSizeOptions = [10, 100, 250, 500, 1000].map((size) => ({
-    value: String(size),
-    label: String(size)
-}));
-
-const submittedFormat = new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit'
-});
 const statementKeyword =
     /^(SELECT|WITH|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|SHOW|EXPLAIN|DESCRIBE|SET|USE|CALL)\b/i;
-
-function formatSubmitted(value: string): string {
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? value : submittedFormat.format(date);
-}
 
 function exportHistory(entries: QueryHistoryEntryResponse[], pageIndex: number) {
     const rows = entries.map((entry) => [
@@ -158,7 +147,7 @@ export default function QueryHistorySection({
             <header className="inspection-heading">
                 <h2>Query History</h2>
             </header>
-            <div className="query-history-toolbar">
+            <div className="history-toolbar">
                 <label className="inspection-search">
                     <IconGlyph icon="search" />
                     <input
@@ -169,32 +158,12 @@ export default function QueryHistorySection({
                         onChange={(event) => onSearchChange(event.target.value)}
                     />
                 </label>
-                <HistoryDisclosure
-                    label="Date range"
-                    trigger={
-                        <>
-                            {dateFiltered ? 'Date range set' : 'All dates'}{' '}
-                            <IconGlyph icon="chevron-down" />
-                        </>
-                    }
-                >
-                    <label>
-                        From{' '}
-                        <input
-                            type="datetime-local"
-                            value={fromFilter}
-                            onChange={(event) => onFromFilterChange(event.target.value)}
-                        />
-                    </label>
-                    <label>
-                        To{' '}
-                        <input
-                            type="datetime-local"
-                            value={toFilter}
-                            onChange={(event) => onToFilterChange(event.target.value)}
-                        />
-                    </label>
-                </HistoryDisclosure>
+                <HistoryDateFilter
+                    from={fromFilter}
+                    to={toFilter}
+                    onFromChange={onFromFilterChange}
+                    onToChange={onToFilterChange}
+                />
                 <SearchablePicker
                     noun="connection"
                     triggerLabel="Connection"
@@ -246,9 +215,9 @@ export default function QueryHistorySection({
                 </div>
             </div>
             {errorMessage && <InlineNotice tone="error">{errorMessage}</InlineNotice>}
-            <div className={`query-history-split${selected ? ' has-selection' : ''}`}>
+            <div className={`history-split${selected ? ' has-selection' : ''}`}>
                 <div className="history-table-wrap">
-                    <table className="result-table history-table query-history-table">
+                    <table className="result-table history-table history-inspection-table query-history-table">
                         <thead>
                             <tr>
                                 <th scope="col" className="history-query-column">
@@ -263,33 +232,11 @@ export default function QueryHistorySection({
                                 <th scope="col" className="history-status-column">
                                     Status
                                 </th>
-                                <th
-                                    scope="col"
-                                    className="history-submitted-column"
-                                    aria-sort={sortOrder === 'newest' ? 'descending' : 'ascending'}
-                                >
-                                    <button
-                                        type="button"
-                                        className="history-sort"
-                                        onClick={onToggleSortOrder}
-                                        title={
-                                            sortOrder === 'newest'
-                                                ? 'Show oldest first'
-                                                : 'Show newest first'
-                                        }
-                                    >
-                                        Submitted
-                                        <span
-                                            aria-hidden
-                                            dangerouslySetInnerHTML={{
-                                                __html:
-                                                    sortOrder === 'newest'
-                                                        ? sortDownIcon
-                                                        : sortUpIcon
-                                            }}
-                                        />
-                                    </button>
-                                </th>
+                                <HistorySortHeader
+                                    label="Submitted"
+                                    sortOrder={sortOrder}
+                                    onToggleSortOrder={onToggleSortOrder}
+                                />
                             </tr>
                         </thead>
                         <tbody>
@@ -309,8 +256,8 @@ export default function QueryHistorySection({
                                         key={entry.executionId}
                                         className={
                                             current
-                                                ? 'query-history-row is-selected'
-                                                : 'query-history-row'
+                                                ? 'history-inspectable-row is-selected'
+                                                : 'history-inspectable-row'
                                         }
                                         onClick={(event) =>
                                             select(event.currentTarget.querySelector('button'))
@@ -319,7 +266,7 @@ export default function QueryHistorySection({
                                         <td>
                                             <button
                                                 type="button"
-                                                className="history-query-preview"
+                                                className="history-row-trigger"
                                                 aria-label={`Inspect query: ${sql}`}
                                                 aria-expanded={current}
                                                 aria-controls={
@@ -348,15 +295,10 @@ export default function QueryHistorySection({
                                             </span>
                                         </td>
                                         <td>
-                                            <QueryHistoryStatus status={entry.status} />
+                                            <HistoryStatus status={entry.status} />
                                         </td>
                                         <td>
-                                            <time
-                                                dateTime={entry.submittedAt}
-                                                title={new Date(entry.submittedAt).toLocaleString()}
-                                            >
-                                                {formatSubmitted(entry.submittedAt)}
-                                            </time>
+                                            <HistoryTimestamp value={entry.submittedAt} />
                                         </td>
                                     </tr>
                                 );
@@ -382,7 +324,7 @@ export default function QueryHistorySection({
                     />
                 )}
             </div>
-            <footer className="inspection-footer query-history-footer">
+            <footer className="inspection-footer history-footer">
                 <span>
                     {entries.length
                         ? `Showing ${pageIndex * pageSize + 1}–${pageIndex * pageSize + entries.length}${hasNextPage ? ' · More available' : ''}`
@@ -401,20 +343,7 @@ export default function QueryHistorySection({
                     />
                 )}
                 {(pageIndex > 0 || hasNextPage || entries.length > 10) && (
-                    <div className="result-page-size-inline">
-                        <span className="history-page-size-label" aria-hidden>
-                            Show rows
-                        </span>
-                        <SearchablePicker
-                            noun="page size"
-                            triggerLabel="Show rows"
-                            placement="top"
-                            value={String(pageSize)}
-                            onChange={(size) => onPageSizeChange(Number(size))}
-                            searchable={false}
-                            items={pageSizeOptions}
-                        />
-                    </div>
+                    <HistoryPageSize value={pageSize} onChange={onPageSizeChange} />
                 )}
             </footer>
         </section>
