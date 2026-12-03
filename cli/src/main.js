@@ -1,5 +1,6 @@
 import { createWriteStream } from 'node:fs';
-import { readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { finished } from 'node:stream/promises';
 import { parseArgs, parseDurationMs, parsePositiveInteger, UsageError } from './args.js';
@@ -353,7 +354,10 @@ async function withOutputSink(outputPath, streams, callback) {
     return;
   }
 
-  const outputStream = createWriteStream(outputPath, { encoding: 'utf8' });
+  const stagingDirectory = await mkdtemp(join(dirname(outputPath), '.dwarvenpick-export-'));
+  const stagingPath = join(stagingDirectory, 'output');
+  const outputStream = createWriteStream(stagingPath, { encoding: 'utf8', mode: 0o600 });
+  const closed = new Promise((resolve) => outputStream.once('close', resolve));
   let rejectStreamError;
   const streamError = new Promise((_, reject) => {
     rejectStreamError = reject;
@@ -368,12 +372,13 @@ async function withOutputSink(outputPath, streams, callback) {
     await Promise.race([callback(outputStream), streamError]);
     outputStream.end();
     await Promise.race([finished(outputStream), streamError]);
-  } catch (error) {
-    outputStream.destroy();
-    await unlink(outputPath).catch(() => {});
-    throw error;
+    await closed;
+    await rename(stagingPath, outputPath);
   } finally {
+    outputStream.destroy();
+    await closed;
     outputStream.off('error', onStreamError);
+    await rm(stagingDirectory, { force: true, recursive: true });
   }
 }
 
