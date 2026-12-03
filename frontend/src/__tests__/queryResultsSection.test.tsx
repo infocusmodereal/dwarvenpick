@@ -140,7 +140,7 @@ describe('QueryResultsSection', () => {
         fireEvent.click(screen.getByRole('checkbox', { name: 'Include CSV headers' }));
         expect(workflow.onExportIncludeHeadersChange).toHaveBeenCalledWith(false);
         fireEvent.click(screen.getByRole('button', { name: 'Export CSV (all result rows)' }));
-        expect(workflow.onExportCsv).toHaveBeenCalledOnce();
+        expect(workflow.onExportCsv).toHaveBeenCalledExactlyOnceWith(true);
         expect(
             screen.getByText('CSV exports all 202 rows in their original order.')
         ).toBeInTheDocument();

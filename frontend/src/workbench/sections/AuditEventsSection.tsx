@@ -211,7 +211,11 @@ export default function AuditEventsSection({
 
                         downloadCsv(
                             `audit-events-page-${resolvedPageIndex + 1}.csv`,
-                            toCsv(['Timestamp', 'Action', 'Actor', 'Outcome', 'Details'], rows)
+                            toCsv(
+                                ['Timestamp', 'Action', 'Actor', 'Outcome', 'Details'],
+                                rows,
+                                true
+                            )
                         );
                     }}
                     disabled={pagedEvents.length === 0}

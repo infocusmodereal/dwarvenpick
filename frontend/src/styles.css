@@ -5189,12 +5189,23 @@ select {
 
     .workspace-left-rail,
     .workspace-left-rail.is-collapsed {
-        position: static;
+        position: sticky;
+        top: 0;
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto auto;
+        align-items: center;
+        gap: 0.35rem;
         width: 100%;
         min-height: 0;
         height: auto;
+        padding: 0.25rem 0.45rem;
         border-right: 0;
         border-bottom: 1px solid #4e3f2c;
+    }
+
+    .workspace-left-rail-separator,
+    .workspace-rail-toggle[hidden] {
+        display: none;
     }
 
     .workspace-main {
@@ -5203,16 +5214,45 @@ select {
     }
 
     .workspace-left-footer {
-        margin-top: 0.4rem;
+        grid-column: 4;
+        display: flex;
+        align-items: center;
+        gap: 0.2rem;
+        margin-top: 0;
+        padding-top: 0;
+    }
+
+    .workspace-left-footer .deployment-banner img {
+        width: 1.5rem;
+        height: 1.5rem;
+    }
+
+    .workspace-left-user-menu,
+    .workspace-admin-submenu-flyout,
+    .workspace-version-popover {
+        position: fixed;
+        top: 3.2rem;
+        right: 0.45rem;
+        left: auto;
+        bottom: auto;
     }
 
     .workspace-mode-tabs {
-        grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+        display: flex;
+        align-items: center;
+        gap: 0.2rem;
+        min-width: 0;
+        overflow-x: auto;
+        scrollbar-width: none;
+        padding: 0.2rem;
     }
 
     .workspace-left-rail.is-collapsed .workspace-mode-tab {
-        justify-content: flex-start;
-        padding-inline: 0.58rem;
+        flex: 0 0 auto;
+        justify-content: center;
+        width: 2.15rem;
+        height: 2.15rem;
+        padding: 0;
     }
 
     .workspace-grid {
@@ -7844,4 +7884,21 @@ select {
     .query-history-details {
         max-height: 60dvh;
     }
+}
+
+.editor.has-idle-results {
+    grid-template-rows: auto minmax(var(--workbench-editor-min-height), 1fr) auto auto;
+}
+
+.editor.has-idle-results .workbench-results-resizer[hidden] {
+    display: none;
+}
+
+.editor.has-idle-results .results {
+    min-height: 0;
+}
+
+.editor.has-idle-results .execution-results.is-empty > .result-empty-state {
+    min-height: 2rem;
+    padding-block: 0.35rem;
 }
