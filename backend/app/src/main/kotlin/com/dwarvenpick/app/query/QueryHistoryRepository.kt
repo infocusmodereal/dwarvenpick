@@ -100,6 +100,13 @@ class QueryHistoryRepository(
         return whereClause to parameters
     }
 
+    fun listActors(): List<String> =
+        namedParameterJdbcTemplate.jdbcOperations
+            .queryForList(
+                "SELECT DISTINCT actor FROM query_history WHERE actor <> '' ORDER BY actor",
+                String::class.java,
+            ).filterNotNull()
+
     fun count(filter: QueryHistoryFilter): Long {
         val (whereClause, parameters) = historyPredicates(filter)
         return namedParameterJdbcTemplate.queryForObject("SELECT COUNT(*) FROM query_history $whereClause", parameters, Long::class.java)

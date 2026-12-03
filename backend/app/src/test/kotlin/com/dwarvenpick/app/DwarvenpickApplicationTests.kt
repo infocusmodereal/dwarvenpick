@@ -938,6 +938,16 @@ class DwarvenpickApplicationTests {
             .andExpect(jsonPath("$[0].queryTextRedacted").value(false))
             .andExpect(jsonPath("$[0].rowCount").value(3))
             .andExpect(jsonPath("$[0].defaultSchema").value("Viper2"))
+
+        mockMvc
+            .perform(get("/api/queries/history/actors").cookie(*analystSession))
+            .andExpect(status().isForbidden)
+
+        val adminSession = loginLocalUser("admin", "Admin1234!")
+        mockMvc
+            .perform(get("/api/queries/history/actors").cookie(*adminSession))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$", hasItem("analyst")))
     }
 
     @Test

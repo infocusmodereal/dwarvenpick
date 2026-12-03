@@ -409,6 +409,9 @@ class QueryController(
         }
     }
 
+    @GetMapping("/history/actors")
+    fun listHistoryActors(): List<String> = queryExecutionManager.listHistoryActors()
+
     @PostMapping("/history/search")
     fun searchHistory(
         @RequestBody request: QueryHistorySearchRequest,

@@ -633,6 +633,8 @@ class QueryExecutionManager(
         return queryHistoryRepository.list(filter).map { historyRecord -> historyRecord.toResponse() }
     }
 
+    fun listHistoryActors(): List<String> = queryHistoryRepository.listActors()
+
     fun searchHistory(filter: QueryHistoryFilter): QueryHistoryPageResponse {
         val records = queryHistoryRepository.list(filter.copy(limit = filter.limit + 1))
         val entries = records.take(filter.limit).map { it.toResponse() }

@@ -15,7 +15,7 @@ The Workbench is the main SQL editor and results viewer.
 ## Editor
 
 - Choose or search for a connection at the top of Explorer by name or engine. Hover over its icon to see the database engine. At the right of the SQL tabs, open **Schema** and type to filter. Use the arrow keys and Enter to set the default for the active tab, or choose **None** to clear it. Search includes objects inside the collapsed **System schemas** group. Open **Access & policy** at the foot of Explorer to select a profile from its searchable menu. Use arrow keys and Enter to select, or Escape to close. Auto (RBAC) shows the profile it will use. When that profile requires justification, enter a change ticket or reason below the selector. Expand **Permissions & limits** for policy details.
-- Query History shows the submitting user in every row and includes it in current-page search and CSV export. Long connection names and usernames are truncated with their full value available on hover. Select a query to inspect its execution details in the side panel.
+- Query History shows the submitting user in every row and includes it in search and CSV export. Long connection names and usernames are truncated with their full value available on hover. Select a query to inspect its execution details in the side panel.
 
 - Create tabs for multiple queries.
 - Run selection or run the full query.
@@ -138,8 +138,9 @@ table column. Older saved results without that marker retain their table view.
 - History retention is controlled by `dwarvenpick.query.history-retention-days`.
 - Optional SQL text redaction is controlled by `dwarvenpick.query.query-text-redaction-days`.
 
-- Query History searches across retained entries you can view. Administrators can filter by exact
-  username. Search respects query text redaction. Pages follow submission time and execution ID
+- **Search history** matches partial usernames and other fields across retained entries you can
+  view. Administrators can use **All users** to select an exact username from the retained
+  history. Search respects query text redaction. Pages follow submission time and execution ID
   as new queries finish. The CSV action exports the current page.
 
 ## Audit Events (SYSTEM_ADMIN)
@@ -181,11 +182,11 @@ SQL validation feedback appears beside **Validate SQL**, separately from query r
 
 Audit Events keeps server filters for action, actor, outcome and time range together. **Search loaded events** searches only the loaded batch (up to the latest 200 matching events), including detail values. Expand **View details** for structured fields. Pagination and CSV export operate on the current loaded view; CSV exports the current page. Sorting changes the order of loaded events.
 
-Query History groups date, connection, status and current-page search in one toolbar. Search excludes redacted SQL and clears when changing pages or server filters. Select a query to see its SQL, profile, diagnostics and execution metadata next to the table. **Open in editor** loads the SQL without executing it. **Rerun** is available under the query actions for entries with visible SQL. **Export CSV** includes the matching rows on the current page.
+Query History groups date, connection, status, search, and the admin-only user filter in one toolbar. Search excludes redacted SQL and stays active while paging or changing other filters. Select a query to see its SQL, profile, diagnostics and execution metadata next to the table. **Open in editor** loads the SQL without executing it. **Rerun** is available under the query actions for entries with visible SQL. **Export CSV** includes the matching rows on the current page.
 
 System Health separates **Engine health**, **Query activity**, and **Connection pools**. Node details and recent errors expand on demand. Connection-wide pause/resume/cancel/kill controls are grouped under **Manage connection**; existing authorization and confirmation flows remain in place. Engine checks and query activity retain their separate update timestamps. Auto Refresh applies to query activity, while the header Refresh requests both engine health and query activity.
 
-History pagination shows the current page and total pages for the server-filtered, authorized history. The existing `GET /api/queries/history` array response is unchanged; clients can opt into `includeTotal=true` to receive the matching `X-Total-Count` response header. Audit pagination totals refer only to its loaded event batch. Both views use a compact shared pager and an outer search focus outline.
+History uses cursor pagination for the server-filtered, authorized entries. Clients using the existing `GET /api/queries/history` array can opt into `includeTotal=true` to get the matching `X-Total-Count` response header. Audit pagination totals refer only to its loaded event batch. Both views use a compact shared pager and an outer search focus outline.
 
 Connections uses a compact table with local search and engine filtering. Endpoint, database and profile counts are visible without opening the editor; credential values remain in the existing protected editor flow. Maintenance groups credential re-encryption separately from normal create/edit actions. System Health uses a bounded content width so metrics remain easy to scan on wide displays.
 
