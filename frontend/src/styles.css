@@ -7427,11 +7427,6 @@ select {
     min-width: 31rem;
 }
 
-.history-toolbar .audit-actor-filter {
-    flex: 0 1 9.5rem;
-    min-width: min(7rem, 100%);
-}
-
 .audit-actor-column {
     width: 25%;
 }

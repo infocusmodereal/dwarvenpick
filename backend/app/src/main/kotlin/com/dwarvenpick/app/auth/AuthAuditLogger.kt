@@ -36,6 +36,8 @@ class AuthAuditEventStore(
 
     fun snapshot(): List<AuthAuditEvent> = authAuditEventRepository.snapshot()
 
+    fun listActors(): List<String> = authAuditEventRepository.listActors()
+
     fun query(
         type: String?,
         actor: String?,
@@ -43,7 +45,8 @@ class AuthAuditEventStore(
         from: Instant?,
         to: Instant?,
         limit: Int,
-    ): List<AuthAuditEvent> = authAuditEventRepository.query(type, actor, outcome, from, to, limit)
+        actorExact: String? = null,
+    ): List<AuthAuditEvent> = authAuditEventRepository.query(type, actor, outcome, from, to, limit, actorExact)
 
     fun pruneOlderThan(cutoff: Instant): Int = authAuditEventRepository.pruneOlderThan(cutoff)
 

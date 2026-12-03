@@ -83,8 +83,8 @@ export const useAuditEvents = ({
             if (currentFilters.type.trim()) {
                 queryParams.set('type', currentFilters.type.trim());
             }
-            if (currentFilters.actor.trim()) {
-                queryParams.set('actor', currentFilters.actor.trim());
+            if (currentFilters.actor) {
+                queryParams.set('actorExact', currentFilters.actor);
             }
             if (currentFilters.outcome.trim()) {
                 queryParams.set('outcome', currentFilters.outcome.trim());

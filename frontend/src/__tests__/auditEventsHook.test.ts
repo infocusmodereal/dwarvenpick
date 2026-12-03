@@ -38,7 +38,7 @@ describe('useAuditEvents', () => {
         expect(fetchMock).not.toHaveBeenCalled();
     });
 
-    it('loads the latest trimmed filters with the existing request contract', async () => {
+    it('sends an exact actor and trims the text filters', async () => {
         const rows = [auditEvent('query.execute')];
         const fetchMock = vi.fn().mockResolvedValue(jsonResponse(rows));
         const readFriendlyError = vi.fn();
@@ -51,7 +51,7 @@ describe('useAuditEvents', () => {
 
         act(() => {
             result.current.setAuditTypeFilter(' query.execute ');
-            result.current.setAuditActorFilter(' ivan+ops@example.com ');
+            result.current.setAuditActorFilter('ivan+ops@example.com');
             result.current.setAuditOutcomeFilter(' succeeded ');
             result.current.setAuditFromFilter('2026-07-15T08:00');
             result.current.setAuditToFilter('2026-07-16T18:30');
@@ -64,7 +64,7 @@ describe('useAuditEvents', () => {
         const [requestUrl, requestOptions] = fetchMock.mock.calls[0] as [string, RequestInit];
         const params = new URL(requestUrl, 'https://dwarvenpick.test').searchParams;
         expect(params.get('type')).toBe('query.execute');
-        expect(params.get('actor')).toBe('ivan+ops@example.com');
+        expect(params.get('actorExact')).toBe('ivan+ops@example.com');
         expect(params.get('outcome')).toBe('succeeded');
         expect(params.get('from')).toBe(new Date('2026-07-15T08:00').toISOString());
         expect(params.get('to')).toBe(new Date('2026-07-16T18:30').toISOString());
@@ -169,7 +169,7 @@ describe('useAuditEvents', () => {
             fetchMock.mock.calls[2][0] as string,
             'https://dwarvenpick.test'
         ).searchParams;
-        expect(clearedParams.has('actor')).toBe(false);
+        expect(clearedParams.has('actorExact')).toBe(false);
 
         act(() => result.current.clearAuditFilters());
         await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
