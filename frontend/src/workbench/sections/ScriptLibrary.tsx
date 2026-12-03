@@ -268,7 +268,7 @@ export default function ScriptLibrary({
             </div>
             {resourceError && <InlineNotice tone="error">{resourceError}</InlineNotice>}
             {visibleScripts.length === 0 ? (
-                <p className="script-empty" role="status">
+                <p className="inspection-empty" role="status">
                     {loadingResources
                         ? 'Loading scripts…'
                         : resourceError

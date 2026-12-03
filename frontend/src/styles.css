@@ -528,8 +528,7 @@ p {
 
 .result-table-wrap,
 .history-table-wrap,
-.object-inspector-table-wrap,
-.connections-table-wrap {
+.object-inspector-table-wrap {
     overflow: auto;
 }
 
@@ -4673,11 +4672,6 @@ select {
     background-repeat: no-repeat;
 }
 
-.connection-list-view {
-    display: grid;
-    gap: 0.72rem;
-}
-
 .connection-list-toolbar {
     align-items: center;
     justify-content: flex-start;
@@ -4808,23 +4802,6 @@ select {
     display: grid;
     gap: 1rem;
     align-content: start;
-}
-
-.connection-editor-heading {
-    padding: 0.16rem 0.45rem 0.62rem;
-    border-bottom: 1px solid rgba(184, 162, 132, 0.65);
-}
-
-.connection-editor-title {
-    margin: 0.35rem 0 0;
-    font-size: 1.15rem;
-}
-
-.connection-editor-subtitle {
-    margin-top: 0.18rem;
-    max-width: 70ch;
-    font-size: 0.82rem;
-    line-height: 1.45;
 }
 
 .connection-form-actions {
@@ -6411,101 +6388,6 @@ select {
 .system-health-panel .result-table td {
     padding: 0.5rem 0.8rem;
 }
-.compact-connections {
-    display: flex;
-    flex-direction: column;
-    gap: 0.9rem;
-    width: 100%;
-    min-width: 0;
-}
-.connections-tools {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.8rem;
-}
-.connections-engine-filter {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.75rem;
-    color: var(--muted);
-}
-.connections-engine-filter .compact-picker {
-    min-width: 10rem;
-}
-.connections-maintenance {
-    position: relative;
-    font-size: 0.75rem;
-}
-.connections-maintenance summary {
-    color: var(--muted);
-    cursor: pointer;
-    padding: 0.5rem;
-}
-.connections-maintenance button {
-    position: absolute;
-    right: 0;
-    top: 100%;
-    z-index: 5;
-    white-space: nowrap;
-    padding: 0.7rem;
-    border: 1px solid var(--border);
-    border-radius: 0.4rem;
-    background: var(--surface);
-    color: var(--text);
-    box-shadow: var(--shadow);
-    font-size: 0.75rem;
-}
-.connections-table {
-    width: 100%;
-    min-width: 850px;
-}
-.connections-table th,
-.connections-table td {
-    padding: 0.65rem 1rem;
-    font-size: 0.78rem;
-    text-align: left;
-}
-.connection-name-cell {
-    display: flex;
-    gap: 0.75rem;
-    align-items: center;
-}
-.connection-name-cell img {
-    flex-shrink: 0;
-    object-fit: contain;
-    padding: 3px;
-    border-radius: 5px;
-    background: var(--vendor-badge-bg);
-    border: 1px solid var(--vendor-badge-border);
-}
-.connection-name-cell strong {
-    font-size: 0.8rem;
-    font-weight: 600;
-}
-.connection-name-cell small {
-    display: block;
-    color: var(--muted);
-    margin-top: 0.25rem;
-}
-.connection-endpoint {
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 0.72rem;
-    overflow-wrap: anywhere;
-}
-.connection-row-actions {
-    display: flex;
-    gap: 0.4rem;
-}
-.connection-row-actions .icon-button {
-    width: 1.8rem;
-    height: 1.8rem;
-}
-.admin-grid-connections .connection-editor-page {
-    max-width: 1100px;
-}
-
 .deployment-banner {
     display: grid;
     justify-items: center;
@@ -7442,6 +7324,92 @@ select {
     border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
 }
 
+.connections-table {
+    min-width: 36rem;
+}
+
+.connection-endpoint-column {
+    width: 27%;
+}
+
+.connection-database-column {
+    width: 19%;
+}
+
+.connection-profiles-column {
+    width: 4.75rem;
+}
+
+.connection-actions-column {
+    width: 6rem;
+}
+
+.connection-name-cell {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.connection-name-cell > div {
+    min-width: 0;
+}
+
+.connection-name-cell img {
+    flex-shrink: 0;
+    object-fit: contain;
+    padding: 3px;
+    border-radius: 0.35rem;
+    background: var(--vendor-badge-bg);
+    border: 1px solid var(--vendor-badge-border);
+}
+
+.connection-name-cell strong {
+    font-weight: 650;
+}
+
+.connection-name-cell small {
+    margin-top: 0.18rem;
+    color: var(--muted);
+    font-size: 0.71rem;
+}
+
+.connection-endpoint {
+    font-family: 'JetBrains Mono Variable', monospace;
+    font-size: 0.75rem;
+}
+
+.connection-row-actions {
+    display: flex;
+    gap: 0.35rem;
+}
+
+.connection-row-actions .icon-button {
+    width: 1.9rem;
+    height: 1.9rem;
+    border-color: transparent;
+    background: transparent;
+    color: var(--muted);
+}
+
+.connection-row-actions .danger-button:hover:not(:disabled) {
+    color: var(--notice-error-fg);
+}
+
+.connection-editor-panel .datasource-admin {
+    min-height: 0;
+    height: auto;
+    padding: 0;
+    overflow: visible;
+}
+
+.connection-editor-panel .connection-editor-page {
+    max-width: 64rem;
+}
+
+.connection-editor-panel .connection-form {
+    padding: 0;
+}
+
 .script-filters-toggle {
     display: inline-flex;
     align-items: center;
@@ -7467,7 +7435,7 @@ select {
     margin-top: -0.25rem;
 }
 
-.script-empty {
+.inspection-empty {
     border-top: 1px solid var(--border);
     margin: 0;
     padding: 1.6rem 0.65rem;
