@@ -37,18 +37,13 @@ export const useHistoryEntryActions = ({
                 return;
             }
 
-            const resolvedDatasource =
-                visibleDatasources.find((datasource) => datasource.id === entry.datasourceId) ??
-                visibleDatasources[0];
-            if (!resolvedDatasource) {
-                onError('No permitted connection is available for rerun.');
-                return;
-            }
-
-            const { tab: createdTab, datasourceFallback } = buildHistoryWorkspaceTab(
+            const resolvedDatasource = visibleDatasources.find(
+                (datasource) => datasource.id === entry.datasourceId
+            );
+            const { tab: createdTab, datasourceUnavailable } = buildHistoryWorkspaceTab(
                 entry,
-                resolvedDatasource.id,
-                resolvedDatasource.credentialProfiles,
+                resolvedDatasource?.id ?? '',
+                resolvedDatasource?.credentialProfiles ?? [],
                 `History ${workspaceTabsRef.current.length + 1}`,
                 sqlText
             );
@@ -56,14 +51,14 @@ export const useHistoryEntryActions = ({
             setActiveTabId(createdTab.id);
             setActiveSection('workbench');
 
-            if (datasourceFallback) {
+            if (datasourceUnavailable) {
                 onFeedback(
-                    'The historical connection is no longer available. We opened the query with your current connection and cleared its schema and credential profile.',
+                    'The historical connection is unavailable. Choose a connection before running this query.',
                     'warning'
                 );
             }
 
-            if (runImmediately && !datasourceFallback) {
+            if (runImmediately && !datasourceUnavailable) {
                 window.setTimeout(() => {
                     void executeSqlForTab(createdTab.id, sqlText, 'all');
                 }, 0);

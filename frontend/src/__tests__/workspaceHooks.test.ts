@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
     buildAuditActionOptions,
     buildAuditOutcomeOptions,
@@ -8,7 +8,12 @@ import {
 } from '../workbench/useHistoryAuditFilters';
 import { useControlPlaneState } from '../workbench/useControlPlaneState';
 import { hydrateStoredWorkspaceTabs, toPersistentTab } from '../workbench/useWorkspaceTabs';
-import { readWorkspaceDrafts, writeWorkspaceDrafts } from '../workbench/workspaceDraftStorage';
+import {
+    invalidateWorkspaceDraftsOnLogout,
+    readWorkspaceDrafts,
+    workspaceDraftEpoch,
+    writeWorkspaceDrafts
+} from '../workbench/workspaceDraftStorage';
 import type {
     AuditEventResponse,
     CatalogDatasourceResponse,
@@ -67,11 +72,38 @@ describe('workspace hooks helpers', () => {
         expect(readWorkspaceDrafts('account-a')).toBeNull();
     });
 
-    it('disconnects a restored tab when its connection is unavailable and keeps the SQL', () => {
+    it('clears a stale saved snapshot if updating it runs out of storage', () => {
+        const snapshot = { activeTabId: '', tabs: [] };
+        expect(writeWorkspaceDrafts('account-a', snapshot)).toBe(true);
+        const store = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+            throw new DOMException('Storage full', 'QuotaExceededError');
+        });
+        try {
+            expect(writeWorkspaceDrafts('account-a', snapshot)).toBe(false);
+            expect(readWorkspaceDrafts('account-a')).toBeNull();
+        } finally {
+            store.mockRestore();
+        }
+    });
+
+    it('rejects drafts written before logout in a different tab', () => {
+        const snapshot = { activeTabId: '', tabs: [] };
+        const epoch = workspaceDraftEpoch();
+        expect(writeWorkspaceDrafts('account-a', snapshot)).toBe(true);
+        const otherTab = { ...sessionStorage };
+        invalidateWorkspaceDraftsOnLogout();
+        Object.entries(otherTab).forEach(([key, value]) => sessionStorage.setItem(key, value));
+
+        expect(readWorkspaceDrafts('account-a')).toBeNull();
+        expect(writeWorkspaceDrafts('account-a', snapshot, epoch)).toBe(false);
+    });
+
+    it('disconnects a restored script after permission loss and preserves unbound linked scripts', () => {
         const storedTab = {
             id: 'tab-1',
             title: 'Saved',
             datasourceId: 'removed-datasource',
+            resourceId: 'shared-script',
             schema: 'Viper2',
             queryText: 'select * from adUnits',
             resourceScope: 'SHARED' as const,
@@ -81,7 +113,10 @@ describe('workspace hooks helpers', () => {
 
         const hydrated = hydrateStoredWorkspaceTabs([datasource('starrocks-prod-adhoc')], {
             activeTabId: 'tab-1',
-            tabs: [storedTab]
+            tabs: [
+                storedTab,
+                { ...storedTab, id: 'unbound-tab', resourceId: 'unbound-script', datasourceId: '' }
+            ]
         });
 
         expect(hydrated.activeTabId).toBe('tab-1');
@@ -92,9 +127,14 @@ describe('workspace hooks helpers', () => {
             isExecuting: false,
             executionId: '',
             requestedCredentialProfile: '',
+            resourceId: undefined,
+            resourceRevision: undefined
+        });
+        expect(toPersistentTab(hydrated.tabs[1])).toMatchObject({
+            datasourceId: '',
+            resourceId: 'unbound-script',
             resourceRevision: 7
         });
-        expect(toPersistentTab(hydrated.tabs[0]).resourceRevision).toBe(7);
     });
 
     it('serializes only persistent tab fields', () => {

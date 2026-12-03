@@ -19,6 +19,7 @@ describe('query workflow helpers', () => {
         const tab = {
             ...buildWorkspaceTab('starrocks-prod-adhoc', 'Query 1', 'select 1'),
             executionId: 'exec-old',
+            executionDatasourceId: 'previous-connection',
             resultRows: [['old']],
             resultColumns: [{ name: 'old', type: 'varchar', jdbcType: 'VARCHAR', nullable: true }],
             nextPageToken: 'next',
@@ -30,6 +31,7 @@ describe('query workflow helpers', () => {
         expect(prepared).toMatchObject({
             isExecuting: true,
             executionId: '',
+            executionDatasourceId: undefined,
             executionStatus: '',
             lastRunKind: 'analyze',
             resultRows: [],
