@@ -21,7 +21,10 @@ type Props = {
         | 'user'
         | 'actor'
         | 'action'
-        | 'outcome';
+        | 'outcome'
+        | 'space'
+        | 'folder'
+        | 'group';
     searchable?: boolean;
     placement?: 'bottom' | 'top';
     triggerLabel: string;
@@ -63,6 +66,9 @@ export default function SearchablePicker({
         actor: 'actors',
         action: 'actions',
         outcome: 'outcomes',
+        space: 'spaces',
+        folder: 'folders',
+        group: 'groups',
         'page size': 'page sizes'
     }[noun];
     const selected = items.find((item) => item.value === value);
