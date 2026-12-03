@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import CompactPagination from '../components/CompactPagination';
+import HistoryActorPicker from '../components/HistoryActorPicker';
 import HistoryDisclosure from '../components/HistoryDisclosure';
 import InlineNotice from '../components/InlineNotice';
 import QueryHistoryDetails, { QueryHistoryStatus } from '../components/QueryHistoryDetails';
@@ -213,16 +214,8 @@ export default function QueryHistorySection({
                     searchable={false}
                     items={statusOptions}
                 />
-                {onActorFilterChange && (
-                    <label className="inspection-search history-actor-filter">
-                        <input
-                            type="search"
-                            aria-label="Filter by username"
-                            placeholder="Username"
-                            value={actorFilter ?? ''}
-                            onChange={(event) => onActorFilterChange(event.target.value)}
-                        />
-                    </label>
+                {!hidden && onActorFilterChange && (
+                    <HistoryActorPicker value={actorFilter ?? ''} onChange={onActorFilterChange} />
                 )}
                 {hasFilters && (
                     <button

@@ -75,7 +75,11 @@ afterEach(() => {
 });
 
 describe('QueryHistorySection', () => {
-    it('shows the submitting user and sends history filters to the server workflow', () => {
+    it('shows the submitting user and filters by a user from outside the current page', async () => {
+        const loadUsers = vi
+            .fn()
+            .mockResolvedValue(new Response(JSON.stringify(['admin', 'analyst'])));
+        vi.stubGlobal('fetch', loadUsers);
         const connection = 'starrocks-production-very-long-connection-name';
         const onSearchChange = vi.fn();
         const onActorFilterChange = vi.fn();
@@ -91,15 +95,20 @@ describe('QueryHistorySection', () => {
             target: { value: 'analyst' }
         });
         expect(onSearchChange).toHaveBeenCalledWith('analyst');
-        fireEvent.change(screen.getByLabelText('Filter by username'), {
-            target: { value: 'analyst' }
-        });
-        expect(onActorFilterChange).toHaveBeenCalledWith('analyst');
+        expect(loadUsers).not.toHaveBeenCalled();
+        const userFilter = screen.getByRole('button', { name: 'Filter by username' });
+        expect(userFilter).toHaveTextContent('All users');
+        fireEvent.click(userFilter);
+        expect(loadUsers).toHaveBeenCalledWith('/api/queries/history/actors', expect.any(Object));
+        const admin = await screen.findByRole('option', { name: /^admin$/ });
+        fireEvent.click(admin);
+        expect(onActorFilterChange).toHaveBeenCalledWith('admin');
         expect(screen.getByRole('button', { name: /^Inspect query:/ })).toBeVisible();
     });
 
     it('renders governed query justification in history rows', () => {
         renderQueryHistorySection();
+        expect(screen.queryByRole('button', { name: 'Filter by username' })).toBeNull();
 
         fireEvent.click(screen.getByRole('button', { name: /^Inspect query:/ }));
         expect(screen.getByText('Justification')).toBeInTheDocument();

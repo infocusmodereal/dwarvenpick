@@ -73,6 +73,7 @@ class SecurityConfig(
                     .requestMatchers(
                         "/api/admin/**",
                         "/api/auth/admin/**",
+                        "/api/queries/history/actors",
                     ).hasRole("SYSTEM_ADMIN")
                     .requestMatchers(
                         "/api/datasources/*/test-connection",
