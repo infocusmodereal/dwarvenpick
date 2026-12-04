@@ -1,13 +1,9 @@
 import SearchablePicker from '../workbench/components/SearchablePicker';
+import AdminFormPage, { AdminFormHeading } from '../workbench/components/AdminFormPage';
 import { useDeploymentBranding } from '../components/useDeploymentBranding';
 import DeploymentBanner from '../components/DeploymentBanner';
 import ConnectionsCatalog from '../workbench/sections/ConnectionsCatalog';
-import {
-    AccessCatalog,
-    AdminFormHeading,
-    GroupsCatalog,
-    UsersCatalog
-} from '../workbench/sections/AdminCatalogs';
+import { AccessCatalog, GroupsCatalog, UsersCatalog } from '../workbench/sections/AdminCatalogs';
 import { runResourceSaveOnce } from '../workbench/resourceSaveGuard';
 import SqlActionControl from '../workbench/components/SqlActionControl';
 import Editor, { BeforeMount, loader, OnMount } from '@monaco-editor/react';
@@ -7384,17 +7380,18 @@ export default function WorkspacePage() {
                                         ) : null}
 
                                         {groupAdminMode === 'create' ? (
-                                            <div className="admin-form-page">
-                                                <AdminFormHeading
-                                                    title="New group"
-                                                    backLabel="Back to groups"
-                                                    onBack={handleCancelGroupAdmin}
-                                                />
-                                                <form
-                                                    onSubmit={handleCreateGroup}
-                                                    className="stack-form admin-form"
-                                                >
-                                                    <label htmlFor="new-group-name">Name</label>
+                                            <AdminFormPage
+                                                title="New group"
+                                                backLabel="Back to groups"
+                                                onBack={handleCancelGroupAdmin}
+                                                onSubmit={handleCreateGroup}
+                                                submitLabel="Create group"
+                                                narrow
+                                            >
+                                                <div className="form-field">
+                                                    <label htmlFor="new-group-name">
+                                                        Group name
+                                                    </label>
                                                     <input
                                                         id="new-group-name"
                                                         value={groupNameInput}
@@ -7417,12 +7414,19 @@ export default function WorkspacePage() {
                                                         className="form-hint"
                                                         id="new-group-name-hint"
                                                     >
-                                                        Lowercase letters, numbers, dots (.), and
-                                                        hyphens (-). Must start with a letter.
+                                                        Start with a letter. Use lowercase letters,
+                                                        numbers, dots or hyphens.
                                                     </p>
-
+                                                </div>
+                                                <div className="form-field">
                                                     <label htmlFor="new-group-description">
-                                                        Description
+                                                        Description{' '}
+                                                        <span
+                                                            className="admin-form-optional"
+                                                            aria-hidden
+                                                        >
+                                                            Optional
+                                                        </span>
                                                     </label>
                                                     <input
                                                         id="new-group-description"
@@ -7432,26 +7436,9 @@ export default function WorkspacePage() {
                                                                 event.target.value
                                                             )
                                                         }
-                                                        placeholder="Optional description"
                                                     />
-
-                                                    <div className="row admin-form-actions">
-                                                        <button
-                                                            type="submit"
-                                                            className="labeled-action-button primary"
-                                                        >
-                                                            Create
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            className="history-clear"
-                                                            onClick={handleCancelGroupAdmin}
-                                                        >
-                                                            Cancel
-                                                        </button>
-                                                    </div>
-                                                </form>
-                                            </div>
+                                                </div>
+                                            </AdminFormPage>
                                         ) : null}
 
                                         {groupAdminMode === 'edit' && selectedGroupRecord ? (
@@ -7629,133 +7616,145 @@ export default function WorkspacePage() {
                                         ) : null}
 
                                         {userAdminMode === 'create' ? (
-                                            <div className="admin-form-page">
-                                                <AdminFormHeading
-                                                    title="New user"
-                                                    backLabel="Back to users"
-                                                    onBack={handleCancelUserAdmin}
-                                                />
-                                                <form
-                                                    className="stack-form admin-form"
-                                                    onSubmit={handleCreateLocalUser}
-                                                >
-                                                    <label htmlFor="local-user-username">
-                                                        Username
-                                                    </label>
-                                                    <input
-                                                        id="local-user-username"
-                                                        value={localUserUsernameInput}
-                                                        onChange={(event) =>
-                                                            setLocalUserUsernameInput(
-                                                                normalizeAdminIdentifier(
-                                                                    event.target.value
-                                                                )
-                                                            )
-                                                        }
-                                                        placeholder="new.analyst"
-                                                        pattern="[a-z][a-z0-9.-]*"
-                                                        autoCapitalize="none"
-                                                        autoCorrect="off"
-                                                        spellCheck={false}
-                                                        required
-                                                        aria-describedby="local-user-username-hint"
-                                                    />
-                                                    <p
-                                                        className="form-hint"
-                                                        id="local-user-username-hint"
-                                                    >
-                                                        Lowercase letters, numbers, dots (.), and
-                                                        hyphens (-). Must start with a letter.
-                                                    </p>
-
-                                                    <label htmlFor="local-user-display-name">
-                                                        Display Name
-                                                    </label>
-                                                    <input
-                                                        id="local-user-display-name"
-                                                        value={localUserDisplayNameInput}
-                                                        onChange={(event) =>
-                                                            setLocalUserDisplayNameInput(
-                                                                event.target.value
-                                                            )
-                                                        }
-                                                        placeholder="New Analyst"
-                                                    />
-
-                                                    <label htmlFor="local-user-email">Email</label>
-                                                    <input
-                                                        id="local-user-email"
-                                                        type="email"
-                                                        value={localUserEmailInput}
-                                                        onChange={(event) =>
-                                                            setLocalUserEmailInput(
-                                                                event.target.value
-                                                            )
-                                                        }
-                                                        placeholder="analyst@example.com"
-                                                    />
-
-                                                    <label htmlFor="local-user-password">
-                                                        Password
-                                                    </label>
-                                                    <input
-                                                        id="local-user-password"
-                                                        type="password"
-                                                        value={localUserPasswordInput}
-                                                        onChange={(event) =>
-                                                            setLocalUserPasswordInput(
-                                                                event.target.value
-                                                            )
-                                                        }
-                                                        required
-                                                    />
-
-                                                    <label className="checkbox-row">
-                                                        <input
-                                                            type="checkbox"
-                                                            checked={localUserTemporaryPassword}
-                                                            onChange={(event) =>
-                                                                setLocalUserTemporaryPassword(
-                                                                    event.target.checked
-                                                                )
-                                                            }
-                                                        />
-                                                        <span>Temporary password</span>
-                                                    </label>
-
-                                                    <label className="checkbox-row">
-                                                        <input
-                                                            type="checkbox"
-                                                            checked={localUserSystemAdmin}
-                                                            onChange={(event) =>
-                                                                setLocalUserSystemAdmin(
-                                                                    event.target.checked
-                                                                )
-                                                            }
-                                                        />
-                                                        <span>Grant system admin role</span>
-                                                    </label>
-
-                                                    <div className="row admin-form-actions">
-                                                        <button
-                                                            type="submit"
-                                                            className="labeled-action-button primary"
-                                                            disabled={creatingLocalUser}
-                                                        >
-                                                            {creatingLocalUser
-                                                                ? 'Creating...'
-                                                                : 'Create'}
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            className="history-clear"
-                                                            onClick={handleCancelUserAdmin}
-                                                        >
-                                                            Cancel
-                                                        </button>
+                                            <AdminFormPage
+                                                title="New user"
+                                                backLabel="Back to users"
+                                                onBack={handleCancelUserAdmin}
+                                                onSubmit={handleCreateLocalUser}
+                                                submitLabel={
+                                                    creatingLocalUser ? 'Creating…' : 'Create user'
+                                                }
+                                                submitting={creatingLocalUser}
+                                            >
+                                                <fieldset className="admin-form-section">
+                                                    <legend>Account details</legend>
+                                                    <div className="admin-field-grid">
+                                                        <div className="form-field">
+                                                            <label htmlFor="local-user-username">
+                                                                Username
+                                                            </label>
+                                                            <input
+                                                                id="local-user-username"
+                                                                value={localUserUsernameInput}
+                                                                onChange={(event) =>
+                                                                    setLocalUserUsernameInput(
+                                                                        normalizeAdminIdentifier(
+                                                                            event.target.value
+                                                                        )
+                                                                    )
+                                                                }
+                                                                placeholder="new.analyst"
+                                                                pattern="[a-z][a-z0-9.-]*"
+                                                                autoCapitalize="none"
+                                                                autoCorrect="off"
+                                                                spellCheck={false}
+                                                                required
+                                                                aria-describedby="local-user-username-hint"
+                                                            />
+                                                            <p
+                                                                className="form-hint"
+                                                                id="local-user-username-hint"
+                                                            >
+                                                                Start with a letter. Use lowercase
+                                                                letters, numbers, dots or hyphens.
+                                                            </p>
+                                                        </div>
+                                                        <div className="form-field">
+                                                            <label htmlFor="local-user-display-name">
+                                                                Display name{' '}
+                                                                <span
+                                                                    className="admin-form-optional"
+                                                                    aria-hidden
+                                                                >
+                                                                    Optional
+                                                                </span>
+                                                            </label>
+                                                            <input
+                                                                id="local-user-display-name"
+                                                                value={localUserDisplayNameInput}
+                                                                onChange={(event) =>
+                                                                    setLocalUserDisplayNameInput(
+                                                                        event.target.value
+                                                                    )
+                                                                }
+                                                                placeholder="New Analyst"
+                                                            />
+                                                        </div>
+                                                        <div className="form-field">
+                                                            <label htmlFor="local-user-email">
+                                                                Email{' '}
+                                                                <span
+                                                                    className="admin-form-optional"
+                                                                    aria-hidden
+                                                                >
+                                                                    Optional
+                                                                </span>
+                                                            </label>
+                                                            <input
+                                                                id="local-user-email"
+                                                                type="email"
+                                                                value={localUserEmailInput}
+                                                                onChange={(event) =>
+                                                                    setLocalUserEmailInput(
+                                                                        event.target.value
+                                                                    )
+                                                                }
+                                                                placeholder="analyst@example.com"
+                                                            />
+                                                        </div>
                                                     </div>
-                                                </form>
-                                            </div>
+                                                </fieldset>
+                                                <fieldset className="admin-form-section">
+                                                    <legend>Sign-in and role</legend>
+                                                    <div className="admin-field-grid admin-user-sign-in">
+                                                        <div className="form-field">
+                                                            <label htmlFor="local-user-password">
+                                                                Password
+                                                            </label>
+                                                            <input
+                                                                id="local-user-password"
+                                                                type="password"
+                                                                autoComplete="new-password"
+                                                                value={localUserPasswordInput}
+                                                                onChange={(event) =>
+                                                                    setLocalUserPasswordInput(
+                                                                        event.target.value
+                                                                    )
+                                                                }
+                                                                required
+                                                            />
+                                                        </div>
+                                                        <div className="admin-user-options">
+                                                            <label className="checkbox-row">
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={
+                                                                        localUserTemporaryPassword
+                                                                    }
+                                                                    onChange={(event) =>
+                                                                        setLocalUserTemporaryPassword(
+                                                                            event.target.checked
+                                                                        )
+                                                                    }
+                                                                />
+                                                                <span>Temporary password</span>
+                                                            </label>
+                                                            <label className="checkbox-row">
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={localUserSystemAdmin}
+                                                                    onChange={(event) =>
+                                                                        setLocalUserSystemAdmin(
+                                                                            event.target.checked
+                                                                        )
+                                                                    }
+                                                                />
+                                                                <span>Grant system admin role</span>
+                                                            </label>
+                                                        </div>
+                                                    </div>
+                                                </fieldset>
+                                            </AdminFormPage>
                                         ) : null}
                                     </>
                                 ) : null}
@@ -7778,20 +7777,26 @@ export default function WorkspacePage() {
 
                                         {accessAdminMode === 'create' ||
                                         accessAdminMode === 'edit' ? (
-                                            <div className="admin-form-page">
-                                                <AdminFormHeading
-                                                    title={
-                                                        accessAdminMode === 'edit'
-                                                            ? 'Edit access rule'
-                                                            : 'New access rule'
-                                                    }
-                                                    backLabel="Back to access"
-                                                    onBack={handleCancelAccessAdmin}
-                                                />
-                                                <form
-                                                    className="stack-form admin-form admin-access-form"
-                                                    onSubmit={handleSaveDatasourceAccess}
-                                                >
+                                            <AdminFormPage
+                                                title={
+                                                    accessAdminMode === 'edit'
+                                                        ? 'Edit access rule'
+                                                        : 'New access rule'
+                                                }
+                                                backLabel="Back to access"
+                                                onBack={handleCancelAccessAdmin}
+                                                onSubmit={handleSaveDatasourceAccess}
+                                                submitLabel={
+                                                    savingAccess
+                                                        ? 'Saving…'
+                                                        : accessAdminMode === 'edit'
+                                                          ? 'Save changes'
+                                                          : 'Create rule'
+                                                }
+                                                submitting={savingAccess}
+                                            >
+                                                <fieldset className="admin-form-section">
+                                                    <legend>Scope</legend>
                                                     <div className="admin-field-grid">
                                                         <div className="form-field">
                                                             <span className="admin-field-label">
@@ -7873,12 +7878,10 @@ export default function WorkspacePage() {
                                                             />
                                                         </div>
                                                     </div>
-
-                                                    <div
-                                                        className="row admin-access-permissions"
-                                                        role="group"
-                                                        aria-label="Permissions"
-                                                    >
+                                                </fieldset>
+                                                <fieldset className="admin-form-section">
+                                                    <legend>Permissions</legend>
+                                                    <div className="row admin-access-permissions">
                                                         <label className="checkbox-row">
                                                             <input
                                                                 type="checkbox"
@@ -7916,18 +7919,17 @@ export default function WorkspacePage() {
                                                             <span>Read-only</span>
                                                         </label>
                                                     </div>
-
-                                                    <div
-                                                        className="admin-field-grid admin-access-limits"
-                                                        role="group"
-                                                        aria-label="Query limits"
-                                                    >
+                                                </fieldset>
+                                                <fieldset className="admin-form-section">
+                                                    <legend>Query limits</legend>
+                                                    <div className="admin-field-grid">
                                                         <div className="form-field">
                                                             <label htmlFor="max-rows">
-                                                                Max Rows Per Query
+                                                                Rows per query
                                                             </label>
                                                             <input
                                                                 id="max-rows"
+                                                                aria-describedby="max-rows-default admin-query-limits-hint"
                                                                 type="number"
                                                                 min={0}
                                                                 value={maxRowsPerQuery}
@@ -7937,18 +7939,21 @@ export default function WorkspacePage() {
                                                                     )
                                                                 }
                                                             />
-                                                            <p className="form-hint">
-                                                                Default: 5,000. Leave blank for
-                                                                default. Use 0 for unlimited.
+                                                            <p
+                                                                className="form-hint"
+                                                                id="max-rows-default"
+                                                            >
+                                                                Default 5,000.
                                                             </p>
                                                         </div>
 
                                                         <div className="form-field">
                                                             <label htmlFor="max-runtime">
-                                                                Max Runtime Seconds
+                                                                Runtime (seconds)
                                                             </label>
                                                             <input
                                                                 id="max-runtime"
+                                                                aria-describedby="max-runtime-default admin-query-limits-hint"
                                                                 type="number"
                                                                 min={0}
                                                                 value={maxRuntimeSeconds}
@@ -7958,18 +7963,21 @@ export default function WorkspacePage() {
                                                                     )
                                                                 }
                                                             />
-                                                            <p className="form-hint">
-                                                                Default: 300. Leave blank for
-                                                                default. Use 0 for unlimited.
+                                                            <p
+                                                                className="form-hint"
+                                                                id="max-runtime-default"
+                                                            >
+                                                                Default 300 seconds.
                                                             </p>
                                                         </div>
 
                                                         <div className="form-field">
                                                             <label htmlFor="concurrency-limit">
-                                                                Concurrency Limit
+                                                                Concurrent queries
                                                             </label>
                                                             <input
                                                                 id="concurrency-limit"
+                                                                aria-describedby="concurrency-limit-default admin-query-limits-hint"
                                                                 type="number"
                                                                 min={0}
                                                                 value={concurrencyLimit}
@@ -7979,36 +7987,24 @@ export default function WorkspacePage() {
                                                                     )
                                                                 }
                                                             />
-                                                            <p className="form-hint">
-                                                                Default: 5 (capped by the server max
-                                                                per user). Leave blank for default.
-                                                                Use 0 for unlimited.
+                                                            <p
+                                                                className="form-hint"
+                                                                id="concurrency-limit-default"
+                                                            >
+                                                                Default 5, subject to the server
+                                                                cap.
                                                             </p>
                                                         </div>
                                                     </div>
-
-                                                    <div className="row admin-form-actions">
-                                                        <button
-                                                            type="submit"
-                                                            className="labeled-action-button primary"
-                                                            disabled={savingAccess}
-                                                        >
-                                                            {savingAccess
-                                                                ? 'Saving...'
-                                                                : accessAdminMode === 'edit'
-                                                                  ? 'Save'
-                                                                  : 'Create'}
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            className="history-clear"
-                                                            onClick={handleCancelAccessAdmin}
-                                                        >
-                                                            Cancel
-                                                        </button>
-                                                    </div>
-                                                </form>
-                                            </div>
+                                                    <p
+                                                        className="form-hint admin-query-limits-hint"
+                                                        id="admin-query-limits-hint"
+                                                    >
+                                                        Leave blank for defaults. Use 0 for
+                                                        unlimited.
+                                                    </p>
+                                                </fieldset>
+                                            </AdminFormPage>
                                         ) : null}
                                     </>
                                 ) : null}
