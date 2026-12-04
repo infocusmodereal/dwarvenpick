@@ -1,4 +1,5 @@
 export type CurrentUserResponse = {
+    userId?: string | null;
     username: string;
     displayName: string;
     email?: string;
@@ -595,6 +596,7 @@ export type IconGlyph =
     | 'align-start-horizontal'
     | 'activity'
     | 'file-text'
+    | 'folder'
     | 'key-round'
     | 'shield-check'
     | 'settings'

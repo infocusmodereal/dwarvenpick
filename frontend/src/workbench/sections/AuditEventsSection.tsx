@@ -1,10 +1,20 @@
-import { downloadCsv, toCsv } from '../csvDownload';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import CompactPagination from '../components/CompactPagination';
-import type { AuditEventResponse } from '../types';
-import { IconButton, IconGlyph, LabeledActionButton } from '../components/WorkbenchIcons';
+import HistoryActorPicker from '../components/HistoryActorPicker';
+import HistoryDetailsPanel from '../components/HistoryDetailsPanel';
+import {
+    HistoryDateFilter,
+    HistoryPageSize,
+    HistorySortHeader,
+    HistoryStatus,
+    HistoryTimestamp
+} from '../components/HistoryTableControls';
 import InlineNotice from '../components/InlineNotice';
-import { toStatusToneClass } from '../utils';
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import SearchablePicker from '../components/SearchablePicker';
+import { IconButton, IconGlyph, LabeledActionButton } from '../components/WorkbenchIcons';
+import { downloadCsv, toCsv } from '../csvDownload';
+import type { AuditEventResponse } from '../types';
+import { formatExecutionTimestamp } from '../utils';
 
 type AuditEventsSectionProps = {
     hidden: boolean;
@@ -53,7 +63,8 @@ export default function AuditEventsSection({
 }: AuditEventsSectionProps) {
     const [pageSize, setPageSize] = useState(100);
     const [search, setSearch] = useState('');
-    const [expandedEvent, setExpandedEvent] = useState<AuditEventResponse | null>(null);
+    const [selectedEvent, setSelectedEvent] = useState<AuditEventResponse | null>(null);
+    const selectedTrigger = useRef<HTMLButtonElement>(null);
     const matchingEvents = useMemo(() => {
         const term = search.trim().toLowerCase();
         return term
@@ -69,6 +80,7 @@ export default function AuditEventsSection({
 
     useEffect(() => {
         setPageIndex(0);
+        setSelectedEvent(null);
     }, [
         auditActorFilter,
         auditFromFilter,
@@ -87,14 +99,114 @@ export default function AuditEventsSection({
         return matchingEvents.slice(start, start + pageSize);
     }, [matchingEvents, pageSize, resolvedPageIndex]);
 
+    const selected = selectedEvent && pagedEvents.includes(selectedEvent) ? selectedEvent : null;
+    const hasFilters = Boolean(
+        search.trim() ||
+        auditTypeFilter ||
+        auditActorFilter ||
+        auditOutcomeFilter ||
+        auditFromFilter ||
+        auditToFilter
+    );
+
+    const closeDetails = () => {
+        setSelectedEvent(null);
+        selectedTrigger.current?.focus();
+    };
+    const inspectEvent = (event: AuditEventResponse, trigger: HTMLButtonElement | null) => {
+        if (!trigger) return;
+        selectedTrigger.current = trigger;
+        setSelectedEvent(event);
+    };
+    const exportPage = () => {
+        if (!pagedEvents.length) return;
+
+        const rows = pagedEvents.map((event) => [
+            event.timestamp,
+            event.type,
+            event.actor ?? 'anonymous',
+            event.outcome,
+            JSON.stringify(event.details)
+        ]);
+
+        downloadCsv(
+            `audit-events-page-${resolvedPageIndex + 1}.csv`,
+            toCsv(['Timestamp', 'Action', 'Actor', 'Outcome', 'Details'], rows, true)
+        );
+    };
+
+    const loadedCount = search.trim()
+        ? `${matchingEvents.length} of ${events.length} loaded events`
+        : matchingEvents.length
+          ? `Showing ${resolvedPageIndex * pageSize + 1}–${Math.min((resolvedPageIndex + 1) * pageSize, matchingEvents.length)} of ${matchingEvents.length}`
+          : '0 events';
+
     return (
-        <section className="panel admin-audit" hidden={hidden} aria-label="Audit events">
-            <header className="audit-heading">
-                <div>
-                    <h2>Audit Events</h2>
-                    <p>Activity, access and configuration changes</p>
-                </div>
-                <div className="audit-heading-actions">
+        <section className="panel history-panel" hidden={hidden} aria-label="Audit events">
+            <header className="inspection-heading">
+                <h2>Audit Events</h2>
+            </header>
+            <div className="history-toolbar">
+                <label className="inspection-search">
+                    <IconGlyph icon="search" />
+                    <input
+                        aria-label="Search loaded events"
+                        placeholder="Search loaded events"
+                        value={search}
+                        onChange={(event) => setSearch(event.target.value)}
+                    />
+                </label>
+                <HistoryDateFilter
+                    from={auditFromFilter}
+                    to={auditToFilter}
+                    onFromChange={onAuditFromFilterChange}
+                    onToChange={onAuditToFilterChange}
+                />
+                <SearchablePicker
+                    noun="action"
+                    triggerLabel="Action"
+                    value={auditTypeFilter}
+                    onChange={onAuditTypeFilterChange}
+                    items={[
+                        { value: '', label: 'All actions' },
+                        ...auditActionOptions.map((action) => ({ value: action, label: action }))
+                    ]}
+                />
+                {!hidden && (
+                    <HistoryActorPicker
+                        source="audit"
+                        value={auditActorFilter}
+                        onChange={onAuditActorFilterChange}
+                    />
+                )}
+                <SearchablePicker
+                    noun="outcome"
+                    triggerLabel="Outcome"
+                    value={auditOutcomeFilter}
+                    onChange={onAuditOutcomeFilterChange}
+                    searchable={false}
+                    items={[
+                        { value: '', label: 'All outcomes' },
+                        ...auditOutcomeOptions.map((outcome) => ({
+                            value: outcome,
+                            label: outcome
+                        }))
+                    ]}
+                />
+                {hasFilters && (
+                    <button
+                        type="button"
+                        className="history-clear"
+                        onClick={() => {
+                            setSelectedEvent(null);
+                            setSearch('');
+                            onClearFilters();
+                        }}
+                    >
+                        Clear filters
+                    </button>
+                )}
+                <div className="history-toolbar-actions">
                     <IconButton
                         icon="refresh"
                         title={
@@ -105,268 +217,159 @@ export default function AuditEventsSection({
                         onClick={onRefresh}
                         disabled={loadingAuditEvents}
                     />
-                </div>
-            </header>
-            <div className="history-filters">
-                <div className="filter-field">
-                    <label htmlFor="audit-type-filter">Action</label>
-                    <div className="select-wrap">
-                        <select
-                            id="audit-type-filter"
-                            value={auditTypeFilter}
-                            onChange={(event) => onAuditTypeFilterChange(event.target.value)}
-                        >
-                            <option value="">All actions</option>
-                            {auditActionOptions.map((action) => (
-                                <option key={`audit-action-${action}`} value={action}>
-                                    {action}
-                                </option>
-                            ))}
-                        </select>
-                    </div>
-                </div>
-
-                <div className="filter-field">
-                    <label htmlFor="audit-actor-filter">Actor</label>
-                    <input
-                        id="audit-actor-filter"
-                        value={auditActorFilter}
-                        onChange={(event) => onAuditActorFilterChange(event.target.value)}
-                        placeholder="Filter by actor"
-                        title="Actor name or regular expression, for example /^adm/i"
-                    />
-                </div>
-
-                <div className="filter-field">
-                    <label htmlFor="audit-outcome-filter">Outcome</label>
-                    <div className="select-wrap">
-                        <select
-                            id="audit-outcome-filter"
-                            value={auditOutcomeFilter}
-                            onChange={(event) => onAuditOutcomeFilterChange(event.target.value)}
-                        >
-                            <option value="">All outcomes</option>
-                            {auditOutcomeOptions.map((outcome) => (
-                                <option key={`audit-outcome-${outcome}`} value={outcome}>
-                                    {outcome}
-                                </option>
-                            ))}
-                        </select>
-                    </div>
-                </div>
-
-                <div className="filter-field">
-                    <label htmlFor="audit-from-filter">From</label>
-                    <input
-                        id="audit-from-filter"
-                        type="datetime-local"
-                        value={auditFromFilter}
-                        onChange={(event) => onAuditFromFilterChange(event.target.value)}
-                    />
-                </div>
-
-                <div className="filter-field">
-                    <label htmlFor="audit-to-filter">To</label>
-                    <input
-                        id="audit-to-filter"
-                        type="datetime-local"
-                        value={auditToFilter}
-                        onChange={(event) => onAuditToFilterChange(event.target.value)}
+                    <LabeledActionButton
+                        label="Export CSV"
+                        icon="download"
+                        title="Export current page as CSV"
+                        onClick={exportPage}
+                        disabled={pagedEvents.length === 0}
                     />
                 </div>
             </div>
 
-            <div className="row toolbar-actions">
-                <label className="audit-search">
-                    <IconGlyph icon="search" />
-                    <input
-                        aria-label="Search loaded events"
-                        placeholder="Search loaded events"
-                        value={search}
-                        onChange={(event) => setSearch(event.target.value)}
-                    />
-                </label>
-                <span className="audit-loaded-count" role="status">
-                    {matchingEvents.length} of {events.length} loaded events
-                    {events.length >= 200 ? ' · Latest 200' : ''}
-                </span>
-                <LabeledActionButton
-                    label="Export"
-                    icon="download"
-                    title={
-                        pagedEvents.length > 0 ? 'Export current page as CSV' : 'No rows to export'
-                    }
-                    onClick={() => {
-                        if (pagedEvents.length === 0) {
-                            return;
-                        }
+            {errorMessage && <InlineNotice tone="error">{errorMessage}</InlineNotice>}
 
-                        const rows = pagedEvents.map((event) => [
-                            event.timestamp,
-                            event.type,
-                            event.actor ?? 'anonymous',
-                            event.outcome,
-                            JSON.stringify(event.details)
-                        ]);
-
-                        downloadCsv(
-                            `audit-events-page-${resolvedPageIndex + 1}.csv`,
-                            toCsv(['Timestamp', 'Action', 'Actor', 'Outcome', 'Details'], rows)
-                        );
-                    }}
-                    disabled={pagedEvents.length === 0}
-                />
-                <button type="button" className="chip" onClick={onToggleSortOrder}>
-                    {auditSortOrder === 'newest' ? 'Newest first' : 'Oldest first'}
-                </button>
-                <button
-                    type="button"
-                    className="chip"
-                    onClick={() => {
-                        setSearch('');
-                        onClearFilters();
-                    }}
-                >
-                    Clear Filters
-                </button>
-            </div>
-
-            {errorMessage ? <InlineNotice tone="error">{errorMessage}</InlineNotice> : null}
-
-            <div className="history-table-wrap">
-                <table className="result-table history-table">
-                    <thead>
-                        <tr>
-                            <th>Timestamp</th>
-                            <th>Action</th>
-                            <th>Actor</th>
-                            <th>Outcome</th>
-                            <th>Details</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {loadingAuditEvents && events.length === 0 ? (
+            <div className={`history-split${selected ? ' has-selection' : ''}`}>
+                <div className="history-table-wrap">
+                    <table className="result-table history-table history-inspection-table audit-events-table">
+                        <thead>
                             <tr>
-                                <td colSpan={5}>Loading audit events...</td>
+                                <th scope="col">Action</th>
+                                <th scope="col" className="audit-actor-column">
+                                    Actor
+                                </th>
+                                <th scope="col" className="history-status-column">
+                                    Outcome
+                                </th>
+                                <HistorySortHeader
+                                    label="Timestamp"
+                                    sortOrder={auditSortOrder}
+                                    onToggleSortOrder={onToggleSortOrder}
+                                />
                             </tr>
-                        ) : matchingEvents.length === 0 ? (
-                            <tr>
-                                <td colSpan={5}>No audit events found for current filters.</td>
-                            </tr>
-                        ) : (
-                            pagedEvents.map((event, index) => (
-                                <Fragment key={`audit-${event.timestamp}-${event.type}-${index}`}>
+                        </thead>
+                        <tbody>
+                            {pagedEvents.map((event, index) => {
+                                const current = selected === event;
+                                const actor = event.actor ?? 'anonymous';
+                                return (
                                     <tr
-                                        className={
-                                            expandedEvent === event ? 'audit-row-selected' : ''
+                                        key={`audit-${event.timestamp}-${event.type}-${index}`}
+                                        className={`history-inspectable-row${current ? ' is-selected' : ''}`}
+                                        onClick={(click) =>
+                                            inspectEvent(
+                                                event,
+                                                click.currentTarget.querySelector('button')
+                                            )
                                         }
                                     >
-                                        <td>{new Date(event.timestamp).toLocaleString()}</td>
-                                        <td>{event.type}</td>
-                                        <td>{event.actor ?? 'anonymous'}</td>
                                         <td>
-                                            <span className={toStatusToneClass(event.outcome)}>
-                                                {event.outcome}
+                                            <button
+                                                type="button"
+                                                className="history-row-trigger"
+                                                aria-label={`Inspect event: ${event.type}`}
+                                                aria-expanded={current}
+                                                aria-controls={
+                                                    current ? 'audit-event-details' : undefined
+                                                }
+                                                title={event.type}
+                                                onClick={(click) => {
+                                                    click.stopPropagation();
+                                                    inspectEvent(event, click.currentTarget);
+                                                }}
+                                            >
+                                                <span>{event.type}</span>
+                                            </button>
+                                        </td>
+                                        <td>
+                                            <span className="history-cell-text" title={actor}>
+                                                {actor}
                                             </span>
                                         </td>
-                                        <td className="audit-details">
-                                            <div className="audit-detail-summary">
-                                                <span className="audit-detail-preview">
-                                                    {Object.entries(event.details)
-                                                        .slice(0, 2)
-                                                        .map(
-                                                            ([key, value]) =>
-                                                                `${key}: ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`
-                                                        )
-                                                        .join(' · ') || 'No additional details'}
-                                                </span>
-                                                <button
-                                                    type="button"
-                                                    className="audit-inspect"
-                                                    aria-expanded={expandedEvent === event}
-                                                    aria-controls={`audit-detail-${index}`}
-                                                    onClick={() =>
-                                                        setExpandedEvent(
-                                                            expandedEvent === event ? null : event
-                                                        )
-                                                    }
-                                                >
-                                                    {expandedEvent === event
-                                                        ? 'Hide details'
-                                                        : 'View details'}
-                                                    <span>
-                                                        {Object.keys(event.details).length} fields
-                                                    </span>
-                                                </button>
-                                            </div>
+                                        <td>
+                                            <HistoryStatus status={event.outcome} />
+                                        </td>
+                                        <td>
+                                            <HistoryTimestamp value={event.timestamp} />
                                         </td>
                                     </tr>
-                                    {expandedEvent === event && (
-                                        <tr className="audit-expanded-row">
-                                            <td colSpan={5}>
-                                                <dl
-                                                    id={`audit-detail-${index}`}
-                                                    className="audit-detail-fields"
-                                                >
-                                                    {Object.entries(event.details).map(
-                                                        ([key, value]) => (
-                                                            <div key={key}>
-                                                                <dt>{key}</dt>
-                                                                <dd>
-                                                                    {typeof value === 'object'
-                                                                        ? JSON.stringify(
-                                                                              value,
-                                                                              null,
-                                                                              2
-                                                                          )
-                                                                        : String(value)}
-                                                                </dd>
-                                                            </div>
-                                                        )
-                                                    )}
-                                                </dl>
-                                                {Object.keys(event.details).length === 0 && (
-                                                    <p>No additional details.</p>
-                                                )}
-                                            </td>
-                                        </tr>
-                                    )}
-                                </Fragment>
-                            ))
-                        )}
-                    </tbody>
-                </table>
-            </div>
-            <footer className="audit-footer">
-                <span>
-                    {matchingEvents.length
-                        ? `Showing ${resolvedPageIndex * pageSize + 1}–${Math.min((resolvedPageIndex + 1) * pageSize, matchingEvents.length)} of ${matchingEvents.length}`
-                        : '0 events'}
-                </span>
-                <CompactPagination
-                    label="Audit event pages"
-                    pageIndex={resolvedPageIndex}
-                    totalPages={totalPages}
-                    hasNextPage={resolvedPageIndex < totalPages - 1}
-                    disabled={loadingAuditEvents}
-                    onPageChange={setPageIndex}
-                />
-                <div className="result-page-size-inline">
-                    <label htmlFor="audit-page-size">Show rows</label>
-                    <div className="select-wrap">
-                        <select
-                            id="audit-page-size"
-                            value={pageSize}
-                            onChange={(event) => setPageSize(Number(event.target.value))}
-                        >
-                            <option value={10}>10</option>
-                            <option value={100}>100</option>
-                            <option value={250}>250</option>
-                            <option value={500}>500</option>
-                            <option value={1000}>1000</option>
-                        </select>
-                    </div>
+                                );
+                            })}
+                            {pagedEvents.length === 0 && (
+                                <tr>
+                                    <td colSpan={4}>
+                                        {loadingAuditEvents && events.length === 0
+                                            ? 'Loading audit events...'
+                                            : 'No audit events found for current filters.'}
+                                    </td>
+                                </tr>
+                            )}
+                        </tbody>
+                    </table>
                 </div>
+                {selected && (
+                    <HistoryDetailsPanel
+                        key={pagedEvents.indexOf(selected)}
+                        id="audit-event-details"
+                        title="Event details"
+                        onClose={closeDetails}
+                    >
+                        <div className="history-detail-summary">
+                            <HistoryStatus status={selected.outcome} />
+                        </div>
+                        <dl className="history-detail-fields">
+                            <div>
+                                <dt>Action</dt>
+                                <dd className="history-execution-id">{selected.type}</dd>
+                            </div>
+                            <div>
+                                <dt>Actor</dt>
+                                <dd>{selected.actor ?? 'anonymous'}</dd>
+                            </div>
+                            <div>
+                                <dt>Timestamp</dt>
+                                <dd>{formatExecutionTimestamp(selected.timestamp)}</dd>
+                            </div>
+                        </dl>
+                        {Object.keys(selected.details).length > 0 && (
+                            <dl className="history-detail-fields audit-event-fields">
+                                {Object.entries(selected.details).map(([key, value]) => (
+                                    <div key={key}>
+                                        <dt>{key}</dt>
+                                        <dd>
+                                            {typeof value === 'object'
+                                                ? JSON.stringify(value, null, 2)
+                                                : String(value)}
+                                        </dd>
+                                    </div>
+                                ))}
+                            </dl>
+                        )}
+                    </HistoryDetailsPanel>
+                )}
+            </div>
+
+            <footer className="inspection-footer history-footer">
+                <span role="status">
+                    {!loadingAuditEvents || events.length ? loadedCount : null}
+                    {events.length >= 200 && ' · Latest 200'}
+                </span>
+                {totalPages > 1 && (
+                    <CompactPagination
+                        label="Audit event pages"
+                        pageIndex={resolvedPageIndex}
+                        totalPages={totalPages}
+                        hasNextPage={resolvedPageIndex < totalPages - 1}
+                        disabled={loadingAuditEvents}
+                        onPageChange={(index) => {
+                            setSelectedEvent(null);
+                            setPageIndex(index);
+                        }}
+                    />
+                )}
+                {matchingEvents.length > 10 && (
+                    <HistoryPageSize value={pageSize} onChange={setPageSize} />
+                )}
             </footer>
         </section>
     );

@@ -47,6 +47,32 @@ class QueryHistoryRepositoryTests {
     }
 
     @Test
+    fun `cursor traverses equal timestamps while search skips redacted and other actors`() {
+        val now = Instant.now().truncatedTo(ChronoUnit.MILLIS)
+        val term = "metric_100%"
+        queryHistoryRepository.save(historyRecord("exec-a", now, "select $term"))
+        queryHistoryRepository.save(historyRecord("exec-b", now, "select $term"))
+        queryHistoryRepository.save(historyRecord("exec-c", now, "select $term").copy(actor = "other"))
+        queryHistoryRepository.save(historyRecord("exec-d", now, "select $term").copy(queryTextRedacted = true))
+        queryHistoryRepository.save(historyRecord("exec-e", now, "select metricX100"))
+
+        val filter = historyFilter(1, 0, QueryHistorySortOrder.NEWEST).copy(search = term, actorFilter = "other")
+        val first = queryHistoryRepository.list(filter).single()
+        val second = queryHistoryRepository.list(filter.copy(after = QueryHistoryPosition(first.submittedAt, first.executionId)))
+        assertThat(first.executionId).isEqualTo("exec-b")
+        assertThat(second.map { it.executionId }).containsExactly("exec-a")
+        val oldest = queryHistoryRepository.list(filter.copy(sortOrder = QueryHistorySortOrder.OLDEST)).single()
+        assertThat(oldest.executionId).isEqualTo("exec-a")
+        assertThat(queryHistoryRepository.listActors()).containsExactly("analyst", "other")
+
+        val entriesMatchingActor =
+            queryHistoryRepository.list(filter.copy(limit = 10, search = "analyst")).map { it.toResponse() }
+        val redactedEntry = entriesMatchingActor.single { it.executionId == "exec-d" }
+        assertThat(redactedEntry.queryTextRedacted).isTrue()
+        assertThat(redactedEntry.queryText).isNull()
+    }
+
+    @Test
     fun `retention service prunes persisted query history`() {
         val now = Instant.now().truncatedTo(ChronoUnit.MILLIS)
         queryHistoryRepository.save(

@@ -25,6 +25,7 @@ export const prepareTabForQueryExecution = (
 ): WorkspaceTab => ({
     ...tab,
     planExecution: undefined,
+    executionDatasourceId: undefined,
     isExecuting: true,
     executionId: '',
     executionStatus: '',

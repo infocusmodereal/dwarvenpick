@@ -22,6 +22,9 @@ data class AuditEventResponse(
 class AuditAdminController(
     private val authAuditEventStore: AuthAuditEventStore,
 ) {
+    @GetMapping("/actors")
+    fun listActors(): List<String> = authAuditEventStore.listActors()
+
     @GetMapping
     fun listAuditEvents(
         @RequestParam(required = false) type: String?,
@@ -30,6 +33,7 @@ class AuditAdminController(
         @RequestParam(required = false) from: String?,
         @RequestParam(required = false) to: String?,
         @RequestParam(required = false) limit: Int?,
+        @RequestParam(required = false) actorExact: String? = null,
     ): ResponseEntity<Any> =
         try {
             val fromInstant = parseInstantParam("from", from)
@@ -47,6 +51,7 @@ class AuditAdminController(
                         from = fromInstant,
                         to = toInstant,
                         limit = limit ?: 200,
+                        actorExact = actorExact,
                     ).map { event ->
                         AuditEventResponse(
                             type = event.type,

@@ -14,6 +14,7 @@ import {
     explorerIconSvgByGlyph,
     explorerInsertIcon,
     fileTextIcon,
+    folderIcon,
     keyRoundIcon,
     pencilIcon,
     playIcon,
@@ -187,13 +188,13 @@ export const IconGlyph = ({ icon }: { icon: IconGlyphType }) => {
         );
     }
 
-    if (icon === 'file-text') {
+    if (icon === 'file-text' || icon === 'folder') {
         return (
             <span
                 className="icon-raw-glyph"
                 aria-hidden
                 dangerouslySetInnerHTML={{
-                    __html: fileTextIcon
+                    __html: icon === 'folder' ? folderIcon : fileTextIcon
                 }}
             />
         );

@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { workspaceTabsStorageKey } from './constants';
+import { defaultWorkspaceQuery } from './constants';
+import {
+    clearWorkspaceDrafts,
+    readWorkspaceDrafts,
+    workspaceDraftEpoch,
+    workspaceDraftLogoutKey,
+    writeWorkspaceDrafts
+} from './workspaceDraftStorage';
+import type { PersistedTabsPayload } from './workspaceDraftStorage';
 import type {
     CatalogDatasourceResponse,
     PersistentWorkspaceTab,
@@ -18,7 +26,7 @@ const createTabId = (): string => {
 export const buildWorkspaceTab = (
     datasourceId: string,
     title: string,
-    queryText = 'SELECT 1;',
+    queryText = defaultWorkspaceQuery,
     resource?: ResourceScriptResponse | null
 ): WorkspaceTab => ({
     id: createTabId(),
@@ -79,45 +87,20 @@ export const toPersistentTab = (tab: WorkspaceTab): PersistentWorkspaceTab => ({
     resourceOwner: tab.resourceOwner
 });
 
-type PersistedTabsPayload = {
-    activeTabId: string;
-    tabs: PersistentWorkspaceTab[];
-};
-
-const readPersistedTabs = (): PersistedTabsPayload | null => {
-    try {
-        const raw = localStorage.getItem(workspaceTabsStorageKey);
-        if (!raw) {
-            return null;
-        }
-
-        const parsed = JSON.parse(raw) as PersistedTabsPayload;
-        if (!Array.isArray(parsed.tabs)) {
-            return null;
-        }
-
-        return parsed;
-    } catch {
-        return null;
-    }
-};
-
 export const hydrateStoredWorkspaceTabs = (
     datasources: CatalogDatasourceResponse[],
-    stored: PersistedTabsPayload | null = readPersistedTabs()
+    stored: PersistedTabsPayload | null = null
 ): { activeTabId: string; tabs: WorkspaceTab[] } => {
     const allowedDatasourceIds = new Set(datasources.map((datasource) => datasource.id));
     const fallbackDatasourceId = datasources[0]?.id ?? '';
 
     const hydratedTabs =
         stored?.tabs
-            .filter((tab) => typeof tab.id === 'string' && typeof tab.title === 'string')
+            .filter((tab) => tab && typeof tab.id === 'string' && typeof tab.title === 'string')
             .map<WorkspaceTab>((tab) => ({
                 id: tab.id,
                 title: tab.title.trim() || 'Query',
-                datasourceId: allowedDatasourceIds.has(tab.datasourceId)
-                    ? tab.datasourceId
-                    : fallbackDatasourceId,
+                datasourceId: typeof tab.datasourceId === 'string' ? tab.datasourceId : '',
                 schema: typeof tab.schema === 'string' ? tab.schema : '',
                 resourceId:
                     typeof tab.resourceId === 'string' && tab.resourceId.trim()
@@ -150,7 +133,8 @@ export const hydrateStoredWorkspaceTabs = (
                         : undefined,
                 requestedCredentialProfile: '',
                 queryJustification: '',
-                queryText: typeof tab.queryText === 'string' ? tab.queryText : 'SELECT 1;',
+                queryText:
+                    typeof tab.queryText === 'string' ? tab.queryText : defaultWorkspaceQuery,
                 isExecuting: false,
                 statusMessage: '',
                 errorMessage: '',
@@ -173,7 +157,8 @@ export const hydrateStoredWorkspaceTabs = (
                 maxRuntimeSeconds: 0,
                 credentialProfile: '',
                 scriptSummary: null
-            })) ?? [];
+            }))
+            .map((tab) => disconnectUnavailableTab(tab, allowedDatasourceIds)) ?? [];
 
     const tabs =
         hydratedTabs.length > 0
@@ -187,10 +172,40 @@ export const hydrateStoredWorkspaceTabs = (
     return { activeTabId, tabs };
 };
 
+export const unlinkWorkspaceTabResource = (tab: WorkspaceTab): WorkspaceTab => ({
+    ...tab,
+    resourceId: undefined,
+    resourceTitle: undefined,
+    resourceScope: undefined,
+    resourceGroupId: undefined,
+    resourceFolderPath: undefined,
+    resourceTags: [],
+    resourceAllowGroupEdit: undefined,
+    resourceRevision: undefined,
+    resourceOwner: undefined
+});
+
+function disconnectUnavailableTab(tab: WorkspaceTab, allowedIds: Set<string>): WorkspaceTab {
+    if (!tab.datasourceId || allowedIds.has(tab.datasourceId)) return tab;
+    return {
+        ...(tab.resourceId ? unlinkWorkspaceTabResource(tab) : tab),
+        datasourceId: '',
+        schema: '',
+        requestedCredentialProfile: '',
+        queryJustification: '',
+        errorMessage: 'Connection access changed. Select a permitted connection before running.',
+        statusMessage: ''
+    };
+}
+
 export const useWorkspaceTabs = (visibleDatasources: CatalogDatasourceResponse[]) => {
     const [workspaceTabs, setWorkspaceTabs] = useState<WorkspaceTab[]>([]);
     const [activeTabId, setActiveTabId] = useState('');
     const [tabsHydrated, setTabsHydrated] = useState(false);
+    const [draftOwner, setDraftOwner] = useState<string | null>(null);
+    const [rememberDrafts, setRememberDrafts] = useState(false);
+    const [draftStorageError, setDraftStorageError] = useState(false);
+    const draftEpoch = useRef('');
     const workspaceTabsRef = useRef<WorkspaceTab[]>([]);
 
     const activeTab = useMemo(
@@ -202,12 +217,19 @@ export const useWorkspaceTabs = (visibleDatasources: CatalogDatasourceResponse[]
         workspaceTabsRef.current = workspaceTabs;
     }, [workspaceTabs]);
 
-    const hydrateWorkspaceTabs = useCallback((datasources: CatalogDatasourceResponse[]) => {
-        const hydrated = hydrateStoredWorkspaceTabs(datasources);
-        setWorkspaceTabs(hydrated.tabs);
-        setActiveTabId(hydrated.activeTabId);
-        setTabsHydrated(true);
-    }, []);
+    const hydrateWorkspaceTabs = useCallback(
+        (datasources: CatalogDatasourceResponse[], userId?: string | null) => {
+            draftEpoch.current = workspaceDraftEpoch();
+            const stored = readWorkspaceDrafts(userId);
+            const hydrated = hydrateStoredWorkspaceTabs(datasources, stored);
+            setDraftOwner(userId ?? null);
+            setRememberDrafts(stored !== null);
+            setWorkspaceTabs(hydrated.tabs);
+            setActiveTabId(hydrated.activeTabId);
+            setTabsHydrated(true);
+        },
+        []
+    );
 
     const updateWorkspaceTab = useCallback(
         (tabId: string, updater: (tab: WorkspaceTab) => WorkspaceTab) => {
@@ -219,16 +241,30 @@ export const useWorkspaceTabs = (visibleDatasources: CatalogDatasourceResponse[]
     );
 
     useEffect(() => {
-        if (!tabsHydrated) {
+        if (!tabsHydrated) return;
+        if (!rememberDrafts || !draftOwner) {
+            clearWorkspaceDrafts();
             return;
         }
 
-        const payload = {
-            activeTabId,
-            tabs: workspaceTabs.map(toPersistentTab)
+        const saved = writeWorkspaceDrafts(
+            draftOwner,
+            { activeTabId, tabs: workspaceTabs.map(toPersistentTab) },
+            draftEpoch.current
+        );
+        setDraftStorageError(!saved);
+        if (!saved) setRememberDrafts(false);
+    }, [activeTabId, draftOwner, rememberDrafts, tabsHydrated, workspaceTabs]);
+
+    useEffect(() => {
+        const handleLogoutFromAnotherTab = (event: StorageEvent) => {
+            if (event.key !== workspaceDraftLogoutKey) return;
+            clearWorkspaceDrafts();
+            setRememberDrafts(false);
         };
-        localStorage.setItem(workspaceTabsStorageKey, JSON.stringify(payload));
-    }, [activeTabId, tabsHydrated, workspaceTabs]);
+        window.addEventListener('storage', handleLogoutFromAnotherTab);
+        return () => window.removeEventListener('storage', handleLogoutFromAnotherTab);
+    }, []);
 
     useEffect(() => {
         if (workspaceTabs.length === 0) {
@@ -248,29 +284,18 @@ export const useWorkspaceTabs = (visibleDatasources: CatalogDatasourceResponse[]
         const permittedDatasourceIds = new Set(
             visibleDatasources.map((datasource) => datasource.id)
         );
-        const fallbackDatasourceId = visibleDatasources[0]?.id ?? '';
-
         setWorkspaceTabs((currentTabs) =>
-            currentTabs.map((tab) => {
-                if (!tab.datasourceId || permittedDatasourceIds.has(tab.datasourceId)) {
-                    return tab;
-                }
-
-                return {
-                    ...tab,
-                    datasourceId: fallbackDatasourceId,
-                    errorMessage:
-                        'Connection access changed. Select a permitted connection before running.',
-                    statusMessage: ''
-                };
-            })
+            currentTabs.map((tab) => disconnectUnavailableTab(tab, permittedDatasourceIds))
         );
     }, [tabsHydrated, visibleDatasources]);
 
     return {
         activeTab,
         activeTabId,
+        draftStorageError,
         hydrateWorkspaceTabs,
+        rememberDrafts,
+        setRememberDrafts,
         setActiveTabId,
         setWorkspaceTabs,
         tabsHydrated,

@@ -23,7 +23,7 @@ export const defaultTlsSettings: TlsSettings = {
     allowSelfSigned: false
 };
 
-export const workspaceTabsStorageKey = 'dwarvenpick.workspace.tabs.v1';
+export const defaultWorkspaceQuery = 'SELECT 1;';
 export const queryStatusPollingIntervalMs = 500;
 export const queryStatusPollingMaxAttempts = 600;
 export const firstPageToken = '';

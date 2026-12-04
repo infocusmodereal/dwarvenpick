@@ -1,6 +1,7 @@
 import railWorkbenchIcon from '../assets/lucide/layout-panel-top.svg?raw';
 import railHistoryIcon from '../assets/lucide/history.svg?raw';
 import fileTextIcon from '../assets/lucide/file-text.svg?raw';
+import folderIcon from '../assets/lucide/folder.svg?raw';
 import shieldCheckIcon from '../assets/lucide/shield-check.svg?raw';
 import settingsIcon from '../assets/lucide/settings.svg?raw';
 import activityIcon from '../assets/lucide/activity.svg?raw';
@@ -90,6 +91,7 @@ export {
     explorerInsertIcon,
     explorerInspectIcon,
     fileTextIcon,
+    folderIcon,
     keyRoundIcon,
     pencilIcon,
     playIcon,

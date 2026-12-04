@@ -4,13 +4,13 @@ import {
     buildCsvExportUrl,
     buildResultPageUrl,
     csvExportAvailability,
-    csvExportFileName,
     nextResultPageRequest,
     previousResultPageRequest
 } from './queryResults';
 import type { QueryResultsResponse, ResultSortState, WorkspaceTab } from './types';
 import { updateExecutionForId } from './queryExecutionState';
 import { compareResultValues } from './utils';
+import { downloadServerCsv } from './csvDownload';
 
 type UpdateWorkspaceTab = (
     tabId: string,
@@ -36,7 +36,7 @@ export type QueryResultsView = {
     exportIncludeHeaders: boolean;
     exportMenuRef: RefObject<HTMLDivElement | null>;
     exportingCsv: boolean;
-    onExportCsv: () => Promise<void>;
+    onExportCsv: (spreadsheet?: boolean) => Promise<void>;
     onExportIncludeHeadersChange: (value: boolean) => void;
     onLoadNextResults: () => void;
     onLoadPreviousResults: () => void;
@@ -299,52 +299,40 @@ export const useQueryResultsWorkflow = ({
         });
     }, []);
 
-    const handleExportCsv = useCallback(async () => {
-        if (!activeTab?.executionId) {
-            onFeedback('Run a query first to export CSV.', 'warning');
-            return;
-        }
-        const exportAvailability = csvExportAvailability(activeTab);
-        if (exportAvailability.exceeded) {
-            onFeedback(exportAvailability.note, 'warning');
-            return;
-        }
-
-        setExportingCsv(true);
-        try {
-            const response = await fetch(
-                buildCsvExportUrl(activeTab.executionId, exportIncludeHeaders),
-                {
-                    method: 'GET',
-                    credentials: 'include'
-                }
-            );
-            if (!response.ok) {
-                throw new Error(await readFriendlyError(response));
+    const handleExportCsv = useCallback(
+        async (spreadsheet = false) => {
+            if (!activeTab?.executionId) {
+                onFeedback('Run a query first to export CSV.', 'warning');
+                return;
+            }
+            const exportAvailability = csvExportAvailability(activeTab);
+            if (exportAvailability.exceeded) {
+                onFeedback(exportAvailability.note, 'warning');
+                return;
             }
 
-            const blob = await response.blob();
-            const fallbackName = `query-${activeTab.executionId}.csv`;
-            const fileName = csvExportFileName(
-                response.headers.get('Content-Disposition'),
-                fallbackName
-            );
-            const objectUrl = window.URL.createObjectURL(blob);
-            const anchor = document.createElement('a');
-            anchor.href = objectUrl;
-            anchor.download = fileName;
-            document.body.appendChild(anchor);
-            anchor.click();
-            anchor.remove();
-            window.URL.revokeObjectURL(objectUrl);
-            onFeedback(`CSV export downloaded: ${fileName}`, 'success');
-            setShowExportMenu(false);
-        } catch (error) {
-            onFeedback(error instanceof Error ? error.message : 'CSV export failed.', 'error');
-        } finally {
-            setExportingCsv(false);
-        }
-    }, [activeTab, exportIncludeHeaders, onFeedback, readFriendlyError]);
+            setExportingCsv(true);
+            try {
+                const fileName = await downloadServerCsv({
+                    url: buildCsvExportUrl(
+                        activeTab.executionId,
+                        exportIncludeHeaders,
+                        spreadsheet
+                    ),
+                    fallbackName: `query-${activeTab.executionId}.csv`,
+                    spreadsheet,
+                    readFriendlyError
+                });
+                onFeedback(`CSV export downloaded: ${fileName}`, 'success');
+                setShowExportMenu(false);
+            } catch (error) {
+                onFeedback(error instanceof Error ? error.message : 'CSV export failed.', 'error');
+            } finally {
+                setExportingCsv(false);
+            }
+        },
+        [activeTab, exportIncludeHeaders, onFeedback, readFriendlyError]
+    );
 
     const handleResultsPageSizeChange = useCallback((pageSize: number) => {
         setResultsPageSize(pageSize);
