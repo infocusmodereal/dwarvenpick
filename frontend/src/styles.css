@@ -977,11 +977,6 @@ textarea::placeholder {
     align-content: start;
 }
 
-.admin-form-title {
-    margin: 0.35rem 0 0;
-    font-size: 1.15rem;
-}
-
 .admin-form {
     max-width: 720px;
 }
@@ -4879,10 +4874,6 @@ select {
     align-content: start;
 }
 
-.admin-toolbar-actions {
-    margin-bottom: 0.1rem;
-}
-
 .group-edit-layout {
     display: grid;
     gap: 0.92rem;
@@ -4909,39 +4900,6 @@ select {
 
 .group-edit-layout .danger-button {
     justify-self: start;
-}
-
-.access-edit-layout {
-    gap: 0.82rem;
-    padding: 0.3rem 0;
-    align-content: start;
-}
-
-.access-edit-layout > label {
-    margin-top: 0.08rem;
-}
-
-.access-edit-layout .checkbox-row {
-    margin-top: 0.1rem;
-}
-
-.access-edit-layout .select-wrap,
-.access-edit-layout .checkbox-row,
-.access-edit-layout input {
-    margin-bottom: 0.04rem;
-}
-
-.admin-table .history-actions {
-    white-space: nowrap;
-}
-
-.admin-table .history-actions > .icon-button,
-.admin-table .history-actions > button {
-    margin-right: 0.25rem;
-}
-
-.admin-table .history-actions > :last-child {
-    margin-right: 0;
 }
 
 @media (max-width: 960px) {
@@ -7373,12 +7331,13 @@ select {
     font-size: 0.75rem;
 }
 
-.connection-row-actions {
+.catalog-row-actions {
     display: flex;
+    align-items: center;
     gap: 0.35rem;
 }
 
-.connection-row-actions .icon-button {
+.catalog-row-actions .icon-button {
     width: 1.9rem;
     height: 1.9rem;
     border-color: transparent;
@@ -7386,8 +7345,165 @@ select {
     color: var(--muted);
 }
 
-.connection-row-actions .danger-button:hover:not(:disabled) {
+.catalog-row-actions .danger-button:hover:not(:disabled) {
     color: var(--notice-error-fg);
+}
+
+.catalog-row-actions .icon-button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+.catalog-secondary {
+    display: block;
+    margin-top: 0.18rem;
+    color: var(--muted);
+    font-size: 0.73rem;
+}
+
+.catalog-row-actions .catalog-secondary {
+    margin: 0;
+    white-space: nowrap;
+}
+
+.catalog-inline-input {
+    width: 100%;
+    font-size: inherit;
+}
+
+.admin-table th:last-child {
+    width: 6.6rem;
+}
+
+.admin-groups-table {
+    min-width: 30rem;
+}
+
+.admin-groups-table th:first-child {
+    width: 28%;
+}
+
+.admin-groups-table th:nth-child(3),
+.admin-users-table th:nth-child(2) {
+    width: 6rem;
+}
+
+.admin-users-table {
+    min-width: 39rem;
+}
+
+.admin-users-table th:first-child {
+    width: 26%;
+}
+
+.admin-users-table th:nth-child(4) {
+    width: 7rem;
+}
+
+.admin-access-table {
+    min-width: 43rem;
+}
+
+.admin-access-table th:nth-child(2) {
+    width: 20%;
+}
+
+.admin-access-table th:nth-child(3) {
+    width: 9rem;
+}
+
+.admin-access-table th:nth-child(5) {
+    width: 9rem;
+}
+
+.catalog-limits {
+    display: grid;
+    gap: 0.2rem;
+    margin: 0;
+    font-size: 0.73rem;
+}
+
+.catalog-limits > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.45rem;
+}
+
+.catalog-limits dt {
+    color: var(--muted);
+}
+
+.catalog-limits dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+}
+
+.admin-console .inspection-heading .history-clear {
+    white-space: nowrap;
+}
+
+.admin-console .admin-form-page,
+.admin-console .group-edit-layout {
+    width: min(100%, 64rem);
+}
+
+.admin-console .admin-form {
+    width: min(100%, 38rem);
+    max-width: none;
+}
+
+.admin-console .admin-form label,
+.admin-console .group-edit-layout label,
+.admin-field-label {
+    color: var(--muted);
+    font-size: 0.8rem;
+}
+
+.admin-console .admin-form .form-hint {
+    font-size: 0.76rem;
+    line-height: 1.4;
+}
+
+.admin-console .group-edit-layout > :is(form, .stack-form, .history-table-wrap) {
+    width: min(100%, 38rem);
+}
+
+.admin-console .group-edit-layout {
+    padding: 0;
+}
+
+.admin-console .group-edit-layout button[type='submit'] {
+    justify-self: start;
+}
+
+.group-members-table {
+    min-width: 0;
+}
+
+.admin-console .admin-access-form {
+    width: 100%;
+    gap: 1.1rem;
+}
+
+.admin-field-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    gap: 0.85rem;
+}
+
+.admin-field-grid .compact-picker {
+    max-width: none;
+}
+
+.admin-access-permissions {
+    gap: 0.65rem 1rem;
+    flex-wrap: wrap;
+}
+
+.admin-access-limits,
+.admin-access-permissions {
+    border-top: 1px solid var(--border);
+    padding-top: 0.9rem;
 }
 
 .connection-editor-panel .datasource-admin {
