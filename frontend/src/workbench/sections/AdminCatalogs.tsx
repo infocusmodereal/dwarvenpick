@@ -264,6 +264,7 @@ export function UsersCatalog({
                             {editing ? (
                                 <input
                                     className="catalog-inline-input"
+                                    autoFocus
                                     aria-label={`Display name for ${user.username}`}
                                     value={editor.draft}
                                     placeholder={user.username}
@@ -301,12 +302,14 @@ export function UsersCatalog({
                                 {editing ? (
                                     <>
                                         <IconButton
+                                            key="save-name"
                                             icon="save"
                                             title="Save display name"
                                             disabled={editor.saving}
                                             onClick={() => editor.onSave(user.username)}
                                         />
                                         <IconButton
+                                            key="cancel-name"
                                             icon="close"
                                             title="Cancel editing display name"
                                             disabled={editor.saving}
@@ -316,11 +319,13 @@ export function UsersCatalog({
                                 ) : local ? (
                                     <>
                                         <IconButton
+                                            key="edit-name"
                                             icon="rename"
                                             title={`Edit display name for ${user.username}`}
                                             onClick={() => onEditName(user)}
                                         />
                                         <IconButton
+                                            key="reset-password"
                                             icon="key-round"
                                             title={
                                                 resettingUser === user.username

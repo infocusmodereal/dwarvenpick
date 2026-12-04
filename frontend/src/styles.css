@@ -7419,6 +7419,16 @@ select {
     font-size: 0.8rem;
 }
 
+.admin-console :is(.admin-form, .group-edit-layout) input:not([type='checkbox']),
+.admin-field-grid .compact-picker .connection-trigger {
+    min-height: 2.3rem;
+    font-size: 0.83rem;
+}
+
+.admin-console input[type='checkbox'] {
+    accent-color: var(--accent);
+}
+
 .admin-console .admin-form .form-hint {
     font-size: 0.76rem;
     line-height: 1.4;
@@ -7449,6 +7459,10 @@ select {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
     gap: 0.85rem;
+}
+
+.admin-field-grid > .form-field {
+    align-content: start;
 }
 
 .admin-field-grid .compact-picker {
