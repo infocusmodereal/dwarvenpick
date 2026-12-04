@@ -196,7 +196,7 @@ export default function ConnectionsCatalog({
                                                 </td>
                                                 <td>{connection.credentialProfiles.length}</td>
                                                 <td>
-                                                    <div className="connection-row-actions">
+                                                    <div className="catalog-row-actions">
                                                         <IconButton
                                                             icon="rename"
                                                             title={`Edit ${connection.name}`}

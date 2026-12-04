@@ -2,6 +2,12 @@ import SearchablePicker from '../workbench/components/SearchablePicker';
 import { useDeploymentBranding } from '../components/useDeploymentBranding';
 import DeploymentBanner from '../components/DeploymentBanner';
 import ConnectionsCatalog from '../workbench/sections/ConnectionsCatalog';
+import {
+    AccessCatalog,
+    AdminFormHeading,
+    GroupsCatalog,
+    UsersCatalog
+} from '../workbench/sections/AdminCatalogs';
 import { runResourceSaveOnce } from '../workbench/resourceSaveGuard';
 import SqlActionControl from '../workbench/components/SqlActionControl';
 import Editor, { BeforeMount, loader, OnMount } from '@monaco-editor/react';
@@ -7355,7 +7361,8 @@ export default function WorkspacePage() {
                             />
 
                             <section
-                                className="panel admin-console"
+                                className="panel history-panel admin-console"
+                                aria-label="Administration"
                                 hidden={activeSection !== 'admin'}
                             >
                                 {adminError ? (
@@ -7368,89 +7375,21 @@ export default function WorkspacePage() {
                                 {activeAdminSubsection === 'groups' ? (
                                     <>
                                         {groupAdminMode === 'list' ? (
-                                            <>
-                                                <div className="row toolbar-actions admin-toolbar-actions">
-                                                    <button
-                                                        type="button"
-                                                        onClick={handleStartCreateGroup}
-                                                    >
-                                                        Create Group
-                                                    </button>
-                                                </div>
-                                                <div className="history-table-wrap">
-                                                    <table className="result-table history-table admin-table">
-                                                        <thead>
-                                                            <tr>
-                                                                <th>Name</th>
-                                                                <th>Group ID</th>
-                                                                <th>Description</th>
-                                                                <th>Members</th>
-                                                                <th>Actions</th>
-                                                            </tr>
-                                                        </thead>
-                                                        <tbody>
-                                                            {adminGroups.length === 0 ? (
-                                                                <tr>
-                                                                    <td colSpan={5}>
-                                                                        No groups found.
-                                                                    </td>
-                                                                </tr>
-                                                            ) : (
-                                                                adminGroups.map((group) => (
-                                                                    <tr
-                                                                        key={`admin-group-row-${group.id}`}
-                                                                    >
-                                                                        <td>{group.name}</td>
-                                                                        <td>{group.id}</td>
-                                                                        <td>
-                                                                            {group.description ||
-                                                                                '-'}
-                                                                        </td>
-                                                                        <td>
-                                                                            {group.members.length}
-                                                                        </td>
-                                                                        <td className="history-actions">
-                                                                            <IconButton
-                                                                                icon="rename"
-                                                                                title={`Edit group ${group.name}`}
-                                                                                onClick={() =>
-                                                                                    handleStartEditGroup(
-                                                                                        group.id
-                                                                                    )
-                                                                                }
-                                                                            />
-                                                                            <IconButton
-                                                                                icon="delete"
-                                                                                title={
-                                                                                    protectedGroupIds.has(
-                                                                                        group.id
-                                                                                    )
-                                                                                        ? 'System groups cannot be deleted'
-                                                                                        : `Delete group ${group.name}`
-                                                                                }
-                                                                                variant="danger"
-                                                                                disabled={protectedGroupIds.has(
-                                                                                    group.id
-                                                                                )}
-                                                                                onClick={() =>
-                                                                                    void handleDeleteGroup(
-                                                                                        group.id
-                                                                                    )
-                                                                                }
-                                                                            />
-                                                                        </td>
-                                                                    </tr>
-                                                                ))
-                                                            )}
-                                                        </tbody>
-                                                    </table>
-                                                </div>
-                                            </>
+                                            <GroupsCatalog
+                                                groups={adminGroups}
+                                                onCreate={handleStartCreateGroup}
+                                                onEdit={handleStartEditGroup}
+                                                onDelete={(id) => void handleDeleteGroup(id)}
+                                            />
                                         ) : null}
 
                                         {groupAdminMode === 'create' ? (
                                             <div className="admin-form-page">
-                                                <h3 className="admin-form-title">Create Group</h3>
+                                                <AdminFormHeading
+                                                    title="New group"
+                                                    backLabel="Back to groups"
+                                                    onBack={handleCancelGroupAdmin}
+                                                />
                                                 <form
                                                     onSubmit={handleCreateGroup}
                                                     className="stack-form admin-form"
@@ -7497,10 +7436,15 @@ export default function WorkspacePage() {
                                                     />
 
                                                     <div className="row admin-form-actions">
-                                                        <button type="submit">Create</button>
+                                                        <button
+                                                            type="submit"
+                                                            className="labeled-action-button primary"
+                                                        >
+                                                            Create
+                                                        </button>
                                                         <button
                                                             type="button"
-                                                            className="chip"
+                                                            className="history-clear"
                                                             onClick={handleCancelGroupAdmin}
                                                         >
                                                             Cancel
@@ -7512,18 +7456,12 @@ export default function WorkspacePage() {
 
                                         {groupAdminMode === 'edit' && selectedGroupRecord ? (
                                             <div className="group-edit-layout">
-                                                <div className="row toolbar-actions admin-toolbar-actions">
-                                                    <button
-                                                        type="button"
-                                                        className="chip"
-                                                        onClick={handleCancelGroupAdmin}
-                                                    >
-                                                        Back
-                                                    </button>
-                                                    <span className="connection-mode-pill">
-                                                        Editing {selectedGroupRecord.name}
-                                                    </span>
-                                                </div>
+                                                <AdminFormHeading
+                                                    title="Edit group"
+                                                    subtitle={selectedGroupRecord.name}
+                                                    backLabel="Back to groups"
+                                                    onBack={handleCancelGroupAdmin}
+                                                />
                                                 <form
                                                     className="stack-form"
                                                     onSubmit={(event) => {
@@ -7553,7 +7491,12 @@ export default function WorkspacePage() {
                                                             }))
                                                         }
                                                     />
-                                                    <button type="submit">Save Description</button>
+                                                    <button
+                                                        type="submit"
+                                                        className="labeled-action-button primary"
+                                                    >
+                                                        Save description
+                                                    </button>
                                                 </form>
 
                                                 <div className="stack-form">
@@ -7579,6 +7522,7 @@ export default function WorkspacePage() {
                                                         />
                                                         <button
                                                             type="button"
+                                                            className="labeled-action-button"
                                                             onClick={() =>
                                                                 void handleAddMember(
                                                                     selectedGroupRecord.id
@@ -7591,11 +7535,11 @@ export default function WorkspacePage() {
                                                 </div>
 
                                                 <div className="history-table-wrap">
-                                                    <table className="result-table history-table admin-table">
+                                                    <table className="result-table history-table history-inspection-table admin-table group-members-table">
                                                         <thead>
                                                             <tr>
-                                                                <th>Member</th>
-                                                                <th>Actions</th>
+                                                                <th scope="col">Member</th>
+                                                                <th scope="col">Actions</th>
                                                             </tr>
                                                         </thead>
                                                         <tbody>
@@ -7611,18 +7555,20 @@ export default function WorkspacePage() {
                                                                             key={`${selectedGroupRecord.id}-${member}`}
                                                                         >
                                                                             <td>{member}</td>
-                                                                            <td className="history-actions">
-                                                                                <IconButton
-                                                                                    icon="delete"
-                                                                                    title={`Remove ${member}`}
-                                                                                    variant="danger"
-                                                                                    onClick={() =>
-                                                                                        void handleRemoveMember(
-                                                                                            selectedGroupRecord.id,
-                                                                                            member
-                                                                                        )
-                                                                                    }
-                                                                                />
+                                                                            <td>
+                                                                                <div className="catalog-row-actions">
+                                                                                    <IconButton
+                                                                                        icon="delete"
+                                                                                        title={`Remove ${member}`}
+                                                                                        variant="danger"
+                                                                                        onClick={() =>
+                                                                                            void handleRemoveMember(
+                                                                                                selectedGroupRecord.id,
+                                                                                                member
+                                                                                            )
+                                                                                        }
+                                                                                    />
+                                                                                </div>
                                                                             </td>
                                                                         </tr>
                                                                     )
@@ -7656,173 +7602,39 @@ export default function WorkspacePage() {
                                 {activeAdminSubsection === 'users' ? (
                                     <>
                                         {userAdminMode === 'list' ? (
-                                            <>
-                                                <div className="row toolbar-actions admin-toolbar-actions">
-                                                    {localAuthEnabled ? (
-                                                        <button
-                                                            type="button"
-                                                            onClick={handleStartCreateUser}
-                                                        >
-                                                            Create User
-                                                        </button>
-                                                    ) : (
-                                                        <span className="muted-id">
-                                                            LDAP mode enabled. User creation is
-                                                            disabled.
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                <div className="history-table-wrap">
-                                                    <table className="result-table history-table admin-table">
-                                                        <thead>
-                                                            <tr>
-                                                                <th>Username</th>
-                                                                <th>Display Name</th>
-                                                                <th>Provider</th>
-                                                                <th>Groups</th>
-                                                                <th>Password</th>
-                                                                <th>Actions</th>
-                                                            </tr>
-                                                        </thead>
-                                                        <tbody>
-                                                            {adminUsers.length === 0 ? (
-                                                                <tr>
-                                                                    <td colSpan={6}>
-                                                                        No users available.
-                                                                    </td>
-                                                                </tr>
-                                                            ) : (
-                                                                adminUsers.map((user) => (
-                                                                    <tr
-                                                                        key={`admin-user-row-${user.username}`}
-                                                                    >
-                                                                        <td>{user.username}</td>
-                                                                        <td>
-                                                                            {editingUserDisplayName ===
-                                                                            user.username ? (
-                                                                                <input
-                                                                                    value={
-                                                                                        editingUserDisplayNameDraft
-                                                                                    }
-                                                                                    onChange={(
-                                                                                        event
-                                                                                    ) =>
-                                                                                        setEditingUserDisplayNameDraft(
-                                                                                            event
-                                                                                                .target
-                                                                                                .value
-                                                                                        )
-                                                                                    }
-                                                                                    placeholder={
-                                                                                        user.username
-                                                                                    }
-                                                                                    aria-label={`Display name for ${user.username}`}
-                                                                                />
-                                                                            ) : (
-                                                                                user.displayName
-                                                                            )}
-                                                                        </td>
-                                                                        <td>
-                                                                            {user.provider.toUpperCase()}
-                                                                        </td>
-                                                                        <td>
-                                                                            {user.groups.length > 0
-                                                                                ? user.groups.join(
-                                                                                      ', '
-                                                                                  )
-                                                                                : '-'}
-                                                                        </td>
-                                                                        <td>
-                                                                            {user.temporaryPassword
-                                                                                ? 'Temporary'
-                                                                                : 'Permanent'}
-                                                                        </td>
-                                                                        <td className="history-actions">
-                                                                            {editingUserDisplayName ===
-                                                                            user.username ? (
-                                                                                <>
-                                                                                    <button
-                                                                                        type="button"
-                                                                                        disabled={
-                                                                                            savingUserDisplayName ===
-                                                                                            user.username
-                                                                                        }
-                                                                                        onClick={() =>
-                                                                                            void handleSaveUserDisplayName(
-                                                                                                user.username
-                                                                                            )
-                                                                                        }
-                                                                                    >
-                                                                                        {savingUserDisplayName ===
-                                                                                        user.username
-                                                                                            ? 'Saving...'
-                                                                                            : 'Save'}
-                                                                                    </button>
-                                                                                    <button
-                                                                                        type="button"
-                                                                                        className="chip"
-                                                                                        disabled={
-                                                                                            savingUserDisplayName ===
-                                                                                            user.username
-                                                                                        }
-                                                                                        onClick={
-                                                                                            handleCancelEditUserDisplayName
-                                                                                        }
-                                                                                    >
-                                                                                        Cancel
-                                                                                    </button>
-                                                                                </>
-                                                                            ) : user.provider ===
-                                                                              'local' ? (
-                                                                                <>
-                                                                                    <button
-                                                                                        type="button"
-                                                                                        className="chip"
-                                                                                        onClick={() =>
-                                                                                            handleStartEditUserDisplayName(
-                                                                                                user
-                                                                                            )
-                                                                                        }
-                                                                                    >
-                                                                                        Edit Name
-                                                                                    </button>
-                                                                                    <button
-                                                                                        type="button"
-                                                                                        className="chip"
-                                                                                        disabled={
-                                                                                            resettingLocalUser ===
-                                                                                            user.username
-                                                                                        }
-                                                                                        onClick={() =>
-                                                                                            void handleResetLocalPassword(
-                                                                                                user.username
-                                                                                            )
-                                                                                        }
-                                                                                    >
-                                                                                        {resettingLocalUser ===
-                                                                                        user.username
-                                                                                            ? 'Resetting...'
-                                                                                            : 'Reset Password'}
-                                                                                    </button>
-                                                                                </>
-                                                                            ) : (
-                                                                                <span className="muted-id">
-                                                                                    LDAP managed
-                                                                                </span>
-                                                                            )}
-                                                                        </td>
-                                                                    </tr>
-                                                                ))
-                                                            )}
-                                                        </tbody>
-                                                    </table>
-                                                </div>
-                                            </>
+                                            <UsersCatalog
+                                                users={adminUsers}
+                                                onCreate={
+                                                    localAuthEnabled
+                                                        ? handleStartCreateUser
+                                                        : undefined
+                                                }
+                                                onEditName={handleStartEditUserDisplayName}
+                                                onResetPassword={(username) =>
+                                                    void handleResetLocalPassword(username)
+                                                }
+                                                resettingUser={resettingLocalUser}
+                                                editor={{
+                                                    username: editingUserDisplayName,
+                                                    draft: editingUserDisplayNameDraft,
+                                                    saving:
+                                                        savingUserDisplayName ===
+                                                        editingUserDisplayName,
+                                                    onChange: setEditingUserDisplayNameDraft,
+                                                    onSave: (username) =>
+                                                        void handleSaveUserDisplayName(username),
+                                                    onCancel: handleCancelEditUserDisplayName
+                                                }}
+                                            />
                                         ) : null}
 
                                         {userAdminMode === 'create' ? (
                                             <div className="admin-form-page">
-                                                <h3 className="admin-form-title">Create User</h3>
+                                                <AdminFormHeading
+                                                    title="New user"
+                                                    backLabel="Back to users"
+                                                    onBack={handleCancelUserAdmin}
+                                                />
                                                 <form
                                                     className="stack-form admin-form"
                                                     onSubmit={handleCreateLocalUser}
@@ -7927,6 +7739,7 @@ export default function WorkspacePage() {
                                                     <div className="row admin-form-actions">
                                                         <button
                                                             type="submit"
+                                                            className="labeled-action-button primary"
                                                             disabled={creatingLocalUser}
                                                         >
                                                             {creatingLocalUser
@@ -7935,7 +7748,7 @@ export default function WorkspacePage() {
                                                         </button>
                                                         <button
                                                             type="button"
-                                                            className="chip"
+                                                            className="history-clear"
                                                             onClick={handleCancelUserAdmin}
                                                         >
                                                             Cancel
@@ -7950,186 +7763,122 @@ export default function WorkspacePage() {
                                 {activeAdminSubsection === 'access' ? (
                                     <>
                                         {accessAdminMode === 'list' ? (
-                                            <>
-                                                <div className="row toolbar-actions admin-toolbar-actions">
-                                                    <button
-                                                        type="button"
-                                                        onClick={handleStartCreateAccessRule}
-                                                    >
-                                                        Create Access Rule
-                                                    </button>
-                                                </div>
-                                                <div className="history-table-wrap">
-                                                    <table className="result-table history-table admin-table">
-                                                        <thead>
-                                                            <tr>
-                                                                <th>Group</th>
-                                                                <th>Connection</th>
-                                                                <th>Query</th>
-                                                                <th>Export</th>
-                                                                <th>Read Only</th>
-                                                                <th>Credential Profile</th>
-                                                                <th>Max Rows</th>
-                                                                <th>Max Runtime (s)</th>
-                                                                <th>Concurrency</th>
-                                                                <th>Actions</th>
-                                                            </tr>
-                                                        </thead>
-                                                        <tbody>
-                                                            {adminDatasourceAccess.length === 0 ? (
-                                                                <tr>
-                                                                    <td colSpan={10}>
-                                                                        No access rules configured.
-                                                                    </td>
-                                                                </tr>
-                                                            ) : (
-                                                                adminDatasourceAccess.map(
-                                                                    (access) => (
-                                                                        <tr
-                                                                            key={`admin-access-row-${access.groupId}-${access.datasourceId}`}
-                                                                        >
-                                                                            <td>
-                                                                                {access.groupId}
-                                                                            </td>
-                                                                            <td>
-                                                                                {
-                                                                                    access.datasourceId
-                                                                                }
-                                                                            </td>
-                                                                            <td>
-                                                                                {access.canQuery
-                                                                                    ? 'Yes'
-                                                                                    : 'No'}
-                                                                            </td>
-                                                                            <td>
-                                                                                {access.canExport
-                                                                                    ? 'Yes'
-                                                                                    : 'No'}
-                                                                            </td>
-                                                                            <td>
-                                                                                {access.readOnly
-                                                                                    ? 'Yes'
-                                                                                    : 'No'}
-                                                                            </td>
-                                                                            <td>
-                                                                                {
-                                                                                    access.credentialProfile
-                                                                                }
-                                                                            </td>
-                                                                            <td>
-                                                                                {access.maxRowsPerQuery ??
-                                                                                    '-'}
-                                                                            </td>
-                                                                            <td>
-                                                                                {access.maxRuntimeSeconds ??
-                                                                                    '-'}
-                                                                            </td>
-                                                                            <td>
-                                                                                {access.concurrencyLimit ??
-                                                                                    '-'}
-                                                                            </td>
-                                                                            <td className="history-actions">
-                                                                                <IconButton
-                                                                                    icon="rename"
-                                                                                    title={`Edit access for ${access.groupId}`}
-                                                                                    onClick={() =>
-                                                                                        handleStartEditAccessRule(
-                                                                                            access
-                                                                                        )
-                                                                                    }
-                                                                                />
-                                                                                <IconButton
-                                                                                    icon="delete"
-                                                                                    title={`Delete access for ${access.groupId}`}
-                                                                                    variant="danger"
-                                                                                    onClick={() =>
-                                                                                        void handleDeleteDatasourceAccess(
-                                                                                            access.groupId,
-                                                                                            access.datasourceId
-                                                                                        )
-                                                                                    }
-                                                                                />
-                                                                            </td>
-                                                                        </tr>
-                                                                    )
-                                                                )
-                                                            )}
-                                                        </tbody>
-                                                    </table>
-                                                </div>
-                                            </>
+                                            <AccessCatalog
+                                                rules={adminDatasourceAccess}
+                                                onCreate={handleStartCreateAccessRule}
+                                                onEdit={handleStartEditAccessRule}
+                                                onDelete={(groupId, datasourceId) =>
+                                                    void handleDeleteDatasourceAccess(
+                                                        groupId,
+                                                        datasourceId
+                                                    )
+                                                }
+                                            />
                                         ) : null}
 
                                         {accessAdminMode === 'create' ||
                                         accessAdminMode === 'edit' ? (
                                             <div className="admin-form-page">
-                                                <h3 className="admin-form-title">
-                                                    {accessAdminMode === 'edit'
-                                                        ? 'Edit Access Rule'
-                                                        : 'Create Access Rule'}
-                                                </h3>
-                                                <form
-                                                    className={
+                                                <AdminFormHeading
+                                                    title={
                                                         accessAdminMode === 'edit'
-                                                            ? 'stack-form access-edit-layout admin-form'
-                                                            : 'stack-form admin-form'
+                                                            ? 'Edit access rule'
+                                                            : 'New access rule'
                                                     }
+                                                    backLabel="Back to access"
+                                                    onBack={handleCancelAccessAdmin}
+                                                />
+                                                <form
+                                                    className="stack-form admin-form admin-access-form"
                                                     onSubmit={handleSaveDatasourceAccess}
                                                 >
-                                                    <label htmlFor="access-group">Group</label>
-                                                    <div className="select-wrap">
-                                                        <select
-                                                            id="access-group"
-                                                            value={selectedGroupId}
-                                                            onChange={(event) =>
-                                                                setSelectedGroupId(
-                                                                    event.target.value
-                                                                )
-                                                            }
-                                                        >
-                                                            <option value="">Select group</option>
-                                                            {adminGroups.map((group) => (
-                                                                <option
-                                                                    key={group.id}
-                                                                    value={group.id}
-                                                                >
-                                                                    {group.name} ({group.id})
-                                                                </option>
-                                                            ))}
-                                                        </select>
+                                                    <div className="admin-field-grid">
+                                                        <div className="form-field">
+                                                            <span className="admin-field-label">
+                                                                Group
+                                                            </span>
+                                                            <SearchablePicker
+                                                                noun="group"
+                                                                triggerLabel="Group"
+                                                                value={selectedGroupId}
+                                                                onChange={setSelectedGroupId}
+                                                                items={[
+                                                                    {
+                                                                        value: '',
+                                                                        label: 'Select group'
+                                                                    },
+                                                                    ...adminGroups.map((group) => ({
+                                                                        value: group.id,
+                                                                        label:
+                                                                            group.name === group.id
+                                                                                ? group.name
+                                                                                : `${group.name} (${group.id})`
+                                                                    }))
+                                                                ]}
+                                                                searchable={adminGroups.length > 8}
+                                                            />
+                                                        </div>
+                                                        <div className="form-field">
+                                                            <span className="admin-field-label">
+                                                                Connection
+                                                            </span>
+                                                            <SearchablePicker
+                                                                noun="connection"
+                                                                triggerLabel="Connection"
+                                                                value={selectedDatasourceForAccess}
+                                                                onChange={
+                                                                    setSelectedDatasourceForAccess
+                                                                }
+                                                                items={[
+                                                                    {
+                                                                        value: '',
+                                                                        label: 'Select connection'
+                                                                    },
+                                                                    ...adminDatasourceCatalog.map(
+                                                                        (datasource) => ({
+                                                                            value: datasource.id,
+                                                                            label: datasource.name
+                                                                        })
+                                                                    )
+                                                                ]}
+                                                                searchable={
+                                                                    adminDatasourceCatalog.length >
+                                                                    8
+                                                                }
+                                                            />
+                                                        </div>
+                                                        <div className="form-field">
+                                                            <span className="admin-field-label">
+                                                                Credential profile
+                                                            </span>
+                                                            <SearchablePicker
+                                                                noun="profile"
+                                                                triggerLabel="Credential profile"
+                                                                value={credentialProfile}
+                                                                onChange={setCredentialProfile}
+                                                                items={[
+                                                                    {
+                                                                        value: '',
+                                                                        label: 'Select credential profile'
+                                                                    },
+                                                                    ...(
+                                                                        selectedAdminDatasource?.credentialProfiles ??
+                                                                        []
+                                                                    ).map((profile) => ({
+                                                                        value: profile,
+                                                                        label: profile
+                                                                    }))
+                                                                ]}
+                                                                searchable={false}
+                                                            />
+                                                        </div>
                                                     </div>
 
-                                                    <label htmlFor="access-datasource">
-                                                        Connection
-                                                    </label>
-                                                    <div className="select-wrap">
-                                                        <select
-                                                            id="access-datasource"
-                                                            value={selectedDatasourceForAccess}
-                                                            onChange={(event) =>
-                                                                setSelectedDatasourceForAccess(
-                                                                    event.target.value
-                                                                )
-                                                            }
-                                                        >
-                                                            <option value="">
-                                                                Select connection
-                                                            </option>
-                                                            {adminDatasourceCatalog.map(
-                                                                (datasource) => (
-                                                                    <option
-                                                                        key={datasource.id}
-                                                                        value={datasource.id}
-                                                                    >
-                                                                        {datasource.name} (
-                                                                        {datasource.engine})
-                                                                    </option>
-                                                                )
-                                                            )}
-                                                        </select>
-                                                    </div>
-
-                                                    <div className="row">
+                                                    <div
+                                                        className="row admin-access-permissions"
+                                                        role="group"
+                                                        aria-label="Permissions"
+                                                    >
                                                         <label className="checkbox-row">
                                                             <input
                                                                 type="checkbox"
@@ -8140,7 +7889,7 @@ export default function WorkspacePage() {
                                                                     )
                                                                 }
                                                             />
-                                                            <span>Can Query</span>
+                                                            <span>Allow queries</span>
                                                         </label>
                                                         <label className="checkbox-row">
                                                             <input
@@ -8152,7 +7901,7 @@ export default function WorkspacePage() {
                                                                     )
                                                                 }
                                                             />
-                                                            <span>Can Export</span>
+                                                            <span>Allow export</span>
                                                         </label>
                                                         <label className="checkbox-row">
                                                             <input
@@ -8164,95 +7913,84 @@ export default function WorkspacePage() {
                                                                     )
                                                                 }
                                                             />
-                                                            <span>Read Only</span>
+                                                            <span>Read-only</span>
                                                         </label>
                                                     </div>
 
-                                                    <label htmlFor="credential-profile">
-                                                        Credential Profile
-                                                    </label>
-                                                    <div className="select-wrap">
-                                                        <select
-                                                            id="credential-profile"
-                                                            value={credentialProfile}
-                                                            onChange={(event) =>
-                                                                setCredentialProfile(
-                                                                    event.target.value
-                                                                )
-                                                            }
-                                                        >
-                                                            <option value="">
-                                                                Select credential profile
-                                                            </option>
-                                                            {(
-                                                                selectedAdminDatasource?.credentialProfiles ??
-                                                                []
-                                                            ).map((profile) => (
-                                                                <option
-                                                                    key={profile}
-                                                                    value={profile}
-                                                                >
-                                                                    {profile}
-                                                                </option>
-                                                            ))}
-                                                        </select>
+                                                    <div
+                                                        className="admin-field-grid admin-access-limits"
+                                                        role="group"
+                                                        aria-label="Query limits"
+                                                    >
+                                                        <div className="form-field">
+                                                            <label htmlFor="max-rows">
+                                                                Max Rows Per Query
+                                                            </label>
+                                                            <input
+                                                                id="max-rows"
+                                                                type="number"
+                                                                min={0}
+                                                                value={maxRowsPerQuery}
+                                                                onChange={(event) =>
+                                                                    setMaxRowsPerQuery(
+                                                                        event.target.value
+                                                                    )
+                                                                }
+                                                            />
+                                                            <p className="form-hint">
+                                                                Default: 5,000. Leave blank for
+                                                                default. Use 0 for unlimited.
+                                                            </p>
+                                                        </div>
+
+                                                        <div className="form-field">
+                                                            <label htmlFor="max-runtime">
+                                                                Max Runtime Seconds
+                                                            </label>
+                                                            <input
+                                                                id="max-runtime"
+                                                                type="number"
+                                                                min={0}
+                                                                value={maxRuntimeSeconds}
+                                                                onChange={(event) =>
+                                                                    setMaxRuntimeSeconds(
+                                                                        event.target.value
+                                                                    )
+                                                                }
+                                                            />
+                                                            <p className="form-hint">
+                                                                Default: 300. Leave blank for
+                                                                default. Use 0 for unlimited.
+                                                            </p>
+                                                        </div>
+
+                                                        <div className="form-field">
+                                                            <label htmlFor="concurrency-limit">
+                                                                Concurrency Limit
+                                                            </label>
+                                                            <input
+                                                                id="concurrency-limit"
+                                                                type="number"
+                                                                min={0}
+                                                                value={concurrencyLimit}
+                                                                onChange={(event) =>
+                                                                    setConcurrencyLimit(
+                                                                        event.target.value
+                                                                    )
+                                                                }
+                                                            />
+                                                            <p className="form-hint">
+                                                                Default: 5 (capped by the server max
+                                                                per user). Leave blank for default.
+                                                                Use 0 for unlimited.
+                                                            </p>
+                                                        </div>
                                                     </div>
-
-                                                    <label htmlFor="max-rows">
-                                                        Max Rows Per Query
-                                                    </label>
-                                                    <input
-                                                        id="max-rows"
-                                                        type="number"
-                                                        min={0}
-                                                        value={maxRowsPerQuery}
-                                                        onChange={(event) =>
-                                                            setMaxRowsPerQuery(event.target.value)
-                                                        }
-                                                    />
-                                                    <p className="form-hint">
-                                                        Default: 5,000. Leave blank for default. Use
-                                                        0 for unlimited.
-                                                    </p>
-
-                                                    <label htmlFor="max-runtime">
-                                                        Max Runtime Seconds
-                                                    </label>
-                                                    <input
-                                                        id="max-runtime"
-                                                        type="number"
-                                                        min={0}
-                                                        value={maxRuntimeSeconds}
-                                                        onChange={(event) =>
-                                                            setMaxRuntimeSeconds(event.target.value)
-                                                        }
-                                                    />
-                                                    <p className="form-hint">
-                                                        Default: 300. Leave blank for default. Use 0
-                                                        for unlimited.
-                                                    </p>
-
-                                                    <label htmlFor="concurrency-limit">
-                                                        Concurrency Limit
-                                                    </label>
-                                                    <input
-                                                        id="concurrency-limit"
-                                                        type="number"
-                                                        min={0}
-                                                        value={concurrencyLimit}
-                                                        onChange={(event) =>
-                                                            setConcurrencyLimit(event.target.value)
-                                                        }
-                                                    />
-                                                    <p className="form-hint">
-                                                        Default: 5 (capped by the server max per
-                                                        user). Leave blank for default. Use 0 for
-                                                        unlimited.
-                                                    </p>
 
                                                     <div className="row admin-form-actions">
                                                         <button
                                                             type="submit"
+                                                            className="labeled-action-button primary"
                                                             disabled={savingAccess}
                                                         >
                                                             {savingAccess
@@ -8263,7 +8001,7 @@ export default function WorkspacePage() {
                                                         </button>
                                                         <button
                                                             type="button"
-                                                            className="chip"
+                                                            className="history-clear"
                                                             onClick={handleCancelAccessAdmin}
                                                         >
                                                             Cancel
