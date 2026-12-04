@@ -3756,39 +3756,6 @@ button:disabled {
     background: var(--surface-alt);
 }
 
-.system-health-panel {
-    border-radius: 0;
-    grid-auto-rows: max-content;
-    gap: 1.05rem;
-    overflow-y: auto;
-    overflow-x: hidden;
-    min-height: 0;
-}
-
-.system-health-panel .panel-inner {
-    gap: 0.9rem;
-}
-
-.system-health-panel .system-health-control-plane > .panel-inner {
-    padding-top: 0.95rem;
-    border-top: 1px solid var(--border);
-}
-
-.system-health-panel .result-table th,
-.system-health-panel .result-table td {
-    padding: 0.62rem 0.65rem;
-}
-
-.system-health-panel .control-plane-errors-table {
-    min-width: 0;
-    table-layout: fixed;
-}
-
-.system-health-panel .control-plane-errors-table th,
-.system-health-panel .control-plane-errors-table td {
-    white-space: normal;
-}
-
 .result-stat {
     border: 1px solid var(--border);
     border-radius: 0.5rem;
@@ -5945,35 +5912,8 @@ select {
     align-items: stretch;
     gap: 0.9rem;
 }
-.history-panel[hidden],
-.system-health-panel [hidden],
-.system-health-panel[hidden] {
+.history-panel[hidden] {
     display: none;
-}
-.system-health-panel .history-filters {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
-    gap: 0.8rem;
-    padding: 0.8rem;
-    border: 1px solid var(--border);
-    border-radius: 0.4rem;
-    background: var(--surface-alt);
-}
-.system-health-panel .filter-field {
-    min-width: 0;
-    padding: 0;
-    border: 0;
-    background: transparent;
-}
-.system-health-panel .filter-field label {
-    color: var(--muted);
-    font-size: 0.72rem;
-}
-.system-health-panel .filter-field input,
-.system-health-panel .filter-field select {
-    width: 100%;
-    min-width: 0;
-    font-size: 0.78rem;
 }
 .inspection-search {
     display: flex;
@@ -6056,179 +5996,6 @@ select {
     border-radius: 0.4rem;
     font-size: 0.75rem;
 }
-.system-health-panel {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0.9rem;
-    padding: 0.82rem 0.95rem;
-    background: var(--workspace-surface);
-    border: 0;
-    box-shadow: none;
-}
-.system-health-panel > *,
-.system-health-panel .system-health-control-plane > * {
-    flex-shrink: 0;
-}
-.health-view-switcher {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    border-bottom: 1px solid var(--border);
-}
-.health-view-switcher button {
-    padding: 0.65rem 0.8rem;
-    border-radius: 0;
-    border: 0;
-    border-bottom: 2px solid transparent;
-    background: transparent;
-    color: var(--muted);
-    font-size: 0.8rem;
-}
-.health-view-switcher button[aria-pressed='true'] {
-    color: var(--accent);
-    border-bottom-color: var(--accent);
-}
-.system-health-panel .result-stats-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
-    gap: 1rem;
-    margin: 0;
-    padding: 0.85rem 0;
-    border-bottom: 1px solid var(--border);
-}
-.system-health-panel .result-stat {
-    padding: 0;
-    border: 0;
-    background: transparent;
-    border-radius: 0;
-    box-shadow: none;
-}
-.system-health-panel .result-stat > span {
-    font-size: 0.7rem;
-    color: var(--muted);
-}
-.system-health-panel .result-stat strong {
-    font-size: 0.88rem;
-    overflow-wrap: anywhere;
-}
-.system-health-panel .panel-inner {
-    min-width: 0;
-    padding: 0;
-    border: 0;
-    box-shadow: none;
-    background: transparent;
-}
-.system-health-panel h3,
-.system-health-panel h4 {
-    font-size: 0.9rem;
-    margin: 0.5rem 0;
-}
-.system-health-panel .history-table-wrap {
-    max-height: 480px;
-    border-radius: 0.4rem;
-}
-.system-health-panel .history-table {
-    min-width: 650px;
-}
-.system-health-panel .result-table th,
-.system-health-panel .result-table td {
-    font-size: 0.75rem;
-}
-.health-scope {
-    font-weight: 400;
-    font-size: 0.72rem;
-    color: var(--muted);
-    margin-left: 0.5rem;
-}
-.health-management {
-    position: relative;
-    margin-left: auto;
-}
-.health-management summary,
-.health-node-details summary,
-.health-errors summary {
-    cursor: pointer;
-    color: var(--accent);
-    font-size: 0.78rem;
-    padding: 0.4rem 0;
-}
-.health-management-menu {
-    position: absolute;
-    top: 100%;
-    right: 0;
-    z-index: 5;
-    display: grid;
-    gap: 0.55rem;
-    width: 245px;
-    padding: 0.75rem;
-    border: 1px solid var(--border-hover);
-    border-radius: 0.5rem;
-    background: var(--surface);
-    box-shadow: var(--shadow);
-}
-.health-management-menu p {
-    margin: 0 0 0.2rem;
-    font-size: 0.72rem;
-    color: var(--muted);
-}
-.health-management-menu button {
-    padding: 0.5rem;
-    border-radius: 0.3rem;
-    font-size: 0.75rem;
-    text-align: left;
-}
-.health-management-menu button:last-child {
-    color: var(--danger);
-}
-.health-node-details {
-    min-width: 200px;
-}
-.health-node-details .inspection-detail-fields {
-    max-height: 260px;
-    overflow: auto;
-}
-.health-active-queries .inline-code {
-    display: block;
-    max-width: 400px;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    max-height: 100px;
-    overflow: auto;
-}
-.system-health-panel .result-stats-grid {
-    background: transparent;
-    border: 0;
-    border-bottom: 1px solid var(--border);
-    border-radius: 0;
-    padding: 0.7rem 0.5rem 1rem;
-}
-.system-health-panel .result-stat .status-pill {
-    align-self: flex-start;
-    width: fit-content;
-    padding: 0.1rem 0.65rem;
-}
-.health-latency-metrics {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-    gap: 1rem;
-    margin: 0;
-    padding: 0.75rem 0.5rem;
-}
-.health-latency-metrics dt {
-    font-size: 0.7rem;
-    color: var(--muted);
-}
-.health-latency-metrics dd {
-    font-size: 1rem;
-    margin: 0.3rem 0 0;
-    font-weight: 600;
-}
-.health-empty {
-    color: var(--muted);
-    font-size: 0.78rem;
-    margin: 0.4rem 0 1rem;
-}
 /* Quiet search fields keep focus on the outer control, not a nested input. */
 .inspection-search input {
     font: inherit;
@@ -6297,36 +6064,6 @@ select {
     background: var(--accent-soft);
     color: var(--accent);
     font-weight: 600;
-}
-.system-health-panel {
-    width: 100%;
-    max-width: 1180px;
-    align-self: start;
-}
-.system-health-panel .result-stats-grid {
-    grid-template-columns: repeat(auto-fit, minmax(120px, 190px));
-    justify-content: start;
-    gap: 0.7rem 1.3rem;
-    padding: 0.55rem 0.4rem 0.75rem;
-}
-.system-health-panel .history-filters {
-    grid-template-columns: repeat(auto-fit, minmax(180px, 320px));
-    justify-content: start;
-    gap: 0.65rem;
-    padding: 0.65rem;
-}
-.system-health-panel .panel-inner {
-    gap: 0.6rem;
-}
-.system-health-panel .system-health-control-plane > .panel-inner {
-    padding-top: 0.5rem;
-}
-.system-health-panel .health-latency-metrics {
-    grid-template-columns: repeat(auto-fit, minmax(105px, 150px));
-}
-.system-health-panel .result-table th,
-.system-health-panel .result-table td {
-    padding: 0.5rem 0.8rem;
 }
 .deployment-banner {
     display: grid;
@@ -7562,6 +7299,251 @@ select {
 
 .connection-editor-panel .connection-form {
     padding: 0;
+}
+
+.system-health-panel > * {
+    flex-shrink: 0;
+}
+
+.health-profile-picker,
+.health-auto-refresh {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--muted);
+    font-size: 0.78rem;
+    white-space: nowrap;
+}
+
+.health-auto-refresh {
+    padding-inline: 0.25rem;
+}
+
+.health-auto-refresh input {
+    accent-color: var(--accent);
+}
+
+.health-tabs {
+    flex-wrap: wrap;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 0.85rem;
+}
+
+.health-tabs button {
+    font-size: 0.8rem;
+    padding-inline: 0.65rem;
+}
+
+.health-tabs button:focus-visible,
+.health-view:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.health-view,
+.health-section {
+    display: grid;
+    min-width: 0;
+    align-content: start;
+    gap: 0.8rem;
+}
+
+.health-view[hidden] {
+    display: none;
+}
+
+.health-section {
+    gap: 0.65rem;
+}
+
+.health-section h3,
+.health-section h4 {
+    margin: 0;
+    font-size: 0.9rem;
+}
+
+.health-section h4 {
+    margin-top: 0.3rem;
+    font-size: 0.8rem;
+}
+
+.health-summary {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.55rem 1rem;
+    padding: 0.15rem 0 0.75rem;
+    border-bottom: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 0.78rem;
+}
+
+.health-summary strong {
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+}
+
+.health-summary-time {
+    margin-left: auto;
+}
+
+.health-note,
+.health-section-heading > span {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.78rem;
+}
+
+.health-section-heading {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.8rem;
+}
+
+.health-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1.5rem;
+    margin: 0;
+    padding: 0.3rem 0 0.5rem;
+}
+
+.health-metrics > div {
+    min-width: min(6rem, 100%);
+    max-width: 100%;
+}
+
+.health-metrics dt {
+    color: var(--muted);
+    font-size: 0.76rem;
+}
+
+.health-metrics dd {
+    margin: 0.25rem 0 0;
+    font-size: 0.88rem;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.health-node-table,
+.health-pool-table {
+    min-width: 30rem;
+}
+
+.health-node-table th:nth-child(2),
+.health-node-table th:nth-child(3) {
+    width: 18%;
+}
+
+.health-node-table th:last-child {
+    width: 36%;
+}
+
+.health-pool-table th:first-child {
+    width: 32%;
+}
+
+.health-query-table {
+    min-width: 44rem;
+}
+
+.health-query-table th:nth-child(2) {
+    width: 14%;
+}
+
+.health-query-table th:nth-child(3) {
+    width: 6rem;
+}
+
+.health-query-table th:nth-child(4) {
+    width: 5.5rem;
+}
+
+.health-query-table th:nth-child(5) {
+    width: 9rem;
+}
+
+.health-query-table th:last-child {
+    width: 7.3rem;
+}
+
+.health-query-preview {
+    display: block;
+    max-height: 4.5em;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-family: 'JetBrains Mono Variable', monospace;
+}
+
+.health-query-actions {
+    display: flex;
+    gap: 0.3rem;
+}
+
+.health-query-actions button {
+    padding: 0.35rem 0.45rem;
+    border: 1px solid var(--border);
+    border-radius: 0.4rem;
+    background: transparent;
+    color: var(--text);
+    font-size: 0.74rem;
+    font-weight: 550;
+}
+
+.health-query-actions button:hover:not(:disabled) {
+    background: var(--hover-tint);
+}
+
+.health-query-actions .health-danger-action,
+.system-health-panel .workbench-popover .health-danger-action {
+    color: var(--notice-error-fg);
+}
+
+.health-view .history-toolbar-actions .history-disclosure.align-end .workbench-popover {
+    left: auto;
+    right: 0;
+    min-width: 12rem;
+    max-width: min(18rem, calc(100vw - 1.5rem));
+}
+
+.health-management-scope {
+    margin: 0.2rem 0 0;
+    padding: 0.45rem 0.4rem 0.1rem;
+    border-top: 1px solid var(--border);
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+
+.health-latency {
+    border-top: 1px solid var(--border);
+    padding-top: 0.85rem;
+}
+
+.health-node-details summary,
+.health-errors summary {
+    width: fit-content;
+    color: var(--accent);
+    cursor: pointer;
+    font-size: 0.78rem;
+}
+
+.health-errors ul {
+    display: grid;
+    gap: 0.4rem;
+    padding-inline-start: 1.1rem;
+    color: var(--muted);
+    font-size: 0.78rem;
+    overflow-wrap: anywhere;
+}
+
+.health-node-details .history-detail-fields {
+    max-height: 15rem;
+    margin-top: 0.5rem;
+    overflow: auto;
+    padding-right: 0.3rem;
 }
 
 .script-filters-toggle {

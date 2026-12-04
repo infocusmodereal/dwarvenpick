@@ -28,9 +28,9 @@ export default function SystemHealthEngineView({ response }: SystemHealthEngineV
         default: {
             const unregisteredEngine: never = response.engine;
             return (
-                <div className="panel-inner">
+                <div className="health-section">
                     <h3>System Health</h3>
-                    <p className="muted-id">
+                    <p className="health-note">
                         No engine-specific health view is registered for{' '}
                         {String(unregisteredEngine)}.
                     </p>

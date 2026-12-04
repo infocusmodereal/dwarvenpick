@@ -1,7 +1,15 @@
-import type { ControlPlaneActiveQuery, ControlPlaneDatasourceStatusResponse } from '../types';
-import { toStatusToneClass } from '../utils';
-import { IconButton, LabeledActionButton } from '../components/WorkbenchIcons';
+import HistoryDisclosure from '../components/HistoryDisclosure';
+import { HistoryStatus, HistoryTimestamp } from '../components/HistoryTableControls';
 import InlineNotice from '../components/InlineNotice';
+import SearchablePicker from '../components/SearchablePicker';
+import { IconGlyph, LabeledActionButton } from '../components/WorkbenchIcons';
+import type {
+    ControlPlaneActiveQuery,
+    ControlPlaneDatasourceStatusResponse,
+    ControlPlaneLatencySummary,
+    ControlPlanePoolStatus
+} from '../types';
+import SystemHealthMetrics from './SystemHealthMetrics';
 
 export type ControlPlanePanelProps = {
     loading: boolean;
@@ -23,395 +31,356 @@ export type ControlPlanePanelProps = {
     onExportCsv: () => void;
 };
 
+const windows = [
+    { value: '300', label: 'Last 5 minutes' },
+    { value: '900', label: 'Last 15 minutes' },
+    { value: '3600', label: 'Last hour' },
+    { value: '21600', label: 'Last 6 hours' }
+];
+
 const formatDuration = (durationMs: number | null | undefined): string => {
-    if (durationMs === null || durationMs === undefined) {
-        return '-';
-    }
-    if (durationMs < 1000) {
-        return `${durationMs.toLocaleString()} ms`;
-    }
-    const seconds = Math.floor(durationMs / 1000);
-    return `${seconds.toLocaleString()} s`;
+    if (durationMs == null) return '—';
+    if (durationMs < 1000) return `${durationMs.toLocaleString()} ms`;
+    return `${Math.floor(durationMs / 1000).toLocaleString()} s`;
 };
 
-const buildActorOptions = (queries: ControlPlaneActiveQuery[]): string[] =>
-    Array.from(new Set(queries.map((query) => query.actor).filter(Boolean))).sort();
+function ActiveQueries({
+    queries,
+    actor,
+    loading,
+    onCancelExecution,
+    onKillExecution
+}: Pick<ControlPlanePanelProps, 'loading' | 'onCancelExecution' | 'onKillExecution'> & {
+    queries: ControlPlaneActiveQuery[];
+    actor: string;
+}) {
+    const displayed = actor ? queries.filter((query) => query.actor === actor) : queries;
+
+    return (
+        <section className="health-section" aria-labelledby="health-active-queries">
+            <h3 id="health-active-queries">Active queries</h3>
+            {!displayed.length ? (
+                <p className="inspection-empty" role="status">
+                    {actor
+                        ? 'No queued or running queries for this actor.'
+                        : 'No queued or running queries.'}
+                </p>
+            ) : (
+                <div className="history-table-wrap">
+                    <table className="result-table history-table history-inspection-table health-query-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Query</th>
+                                <th scope="col">Actor</th>
+                                <th scope="col">Status</th>
+                                <th scope="col">Duration</th>
+                                <th scope="col">Submitted</th>
+                                <th scope="col">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {displayed.map((query) => (
+                                <tr key={query.executionId}>
+                                    <td>
+                                        <code
+                                            className="health-query-preview"
+                                            title={query.sqlPreview}
+                                        >
+                                            {query.sqlPreview}
+                                        </code>
+                                    </td>
+                                    <td>
+                                        <span className="history-cell-text" title={query.actor}>
+                                            {query.actor}
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <HistoryStatus status={query.status} />
+                                    </td>
+                                    <td>{formatDuration(query.durationMs)}</td>
+                                    <td>
+                                        <HistoryTimestamp value={query.submittedAt} />
+                                    </td>
+                                    <td>
+                                        <div className="health-query-actions">
+                                            <button
+                                                type="button"
+                                                disabled={loading}
+                                                onClick={() => onCancelExecution(query.executionId)}
+                                            >
+                                                Cancel
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="health-danger-action"
+                                                disabled={loading}
+                                                onClick={() => onKillExecution(query.executionId)}
+                                            >
+                                                Kill
+                                            </button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+        </section>
+    );
+}
+
+function QueryLatency({ latency }: { latency: ControlPlaneLatencySummary }) {
+    const windowLabel = windows.find(({ value }) => Number(value) === latency.windowSeconds)?.label;
+    return (
+        <section className="health-section health-latency" aria-labelledby="health-query-latency">
+            <div className="health-section-heading">
+                <h3 id="health-query-latency">Query latency</h3>
+                {windowLabel && <span>{windowLabel}</span>}
+            </div>
+            {latency.sampleSize > 0 ? (
+                <SystemHealthMetrics
+                    metrics={[
+                        ['Samples', latency.sampleSize.toLocaleString()],
+                        [
+                            'Average',
+                            latency.averageMs == null ? null : formatDuration(latency.averageMs)
+                        ],
+                        ['P50', latency.p50Ms == null ? null : formatDuration(latency.p50Ms)],
+                        ['P90', latency.p90Ms == null ? null : formatDuration(latency.p90Ms)],
+                        ['Maximum', latency.maxMs == null ? null : formatDuration(latency.maxMs)]
+                    ]}
+                />
+            ) : (
+                <p className="health-note">No completed queries in this time window.</p>
+            )}
+            {latency.latestErrors.length > 0 && (
+                <details className="health-errors">
+                    <summary>Recent errors ({latency.latestErrors.length})</summary>
+                    <ul>
+                        {latency.latestErrors.map((message, index) => (
+                            <li key={index}>{message}</li>
+                        ))}
+                    </ul>
+                </details>
+            )}
+        </section>
+    );
+}
+
+function ConnectionPools({ pools }: { pools: ControlPlanePoolStatus[] }) {
+    if (!pools.length)
+        return (
+            <p className="inspection-empty" role="status">
+                No pools reported.
+            </p>
+        );
+
+    return (
+        <div className="history-table-wrap">
+            <table
+                className="result-table history-table history-inspection-table health-pool-table"
+                aria-label="Connection pools"
+            >
+                <thead>
+                    <tr>
+                        <th scope="col">Credential profile</th>
+                        <th scope="col">Active</th>
+                        <th scope="col">Idle</th>
+                        <th scope="col">Total</th>
+                        <th scope="col">Max</th>
+                        <th scope="col">Awaiting</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {pools.map((pool) => (
+                        <tr key={pool.credentialProfile}>
+                            <td>
+                                <strong
+                                    className="history-cell-text"
+                                    title={pool.credentialProfile}
+                                >
+                                    {pool.credentialProfile}
+                                </strong>
+                            </td>
+                            <td>{pool.activeConnections.toLocaleString()}</td>
+                            <td>{pool.idleConnections.toLocaleString()}</td>
+                            <td>{pool.totalConnections.toLocaleString()}</td>
+                            <td>{pool.maximumPoolSize.toLocaleString()}</td>
+                            <td>{pool.threadsAwaitingConnection.toLocaleString()}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
+    );
+}
 
 export default function SystemHealthActivity({
-    datasourceId,
     view,
     controlPlane
 }: {
-    datasourceId: string;
-    view: 'engine' | 'activity' | 'pools';
+    view: 'activity' | 'pools';
     controlPlane: ControlPlanePanelProps;
 }) {
-    const controlPlaneActorOptions = buildActorOptions(controlPlane.response?.activeQueries ?? []);
-    const normalizedControlPlaneActorFilter = controlPlane.actorFilter.trim();
-    const displayedActiveQueries = (controlPlane.response?.activeQueries ?? []).filter((query) =>
-        normalizedControlPlaneActorFilter ? query.actor === normalizedControlPlaneActorFilter : true
-    );
+    const { response, loading } = controlPlane;
+    const actor = controlPlane.actorFilter.trim();
+    const actors = new Set(response?.activeQueries.map((query) => query.actor).filter(Boolean));
+    if (actor) actors.add(actor);
+    const availability =
+        view === 'activity'
+            ? {
+                  loading: 'Loading query activity…',
+                  error: 'Query activity is unavailable. Refresh to retry.',
+                  empty: 'No query activity data available.'
+              }
+            : {
+                  loading: 'Loading connection pools…',
+                  error: 'Connection pools are unavailable. Refresh to retry.',
+                  empty: 'No pool data available.'
+              };
+    const managingDisabled = !response || loading;
+    const pauseAction = response?.paused
+        ? { label: 'Resume connection', onClick: controlPlane.onResume }
+        : { label: 'Pause connection', onClick: controlPlane.onPause };
 
     return (
-        <div className="panel-inner system-health-control-plane" hidden={view === 'engine'}>
-            <div className="history-filters health-activity-filters">
-                <div className="filter-field">
-                    <label htmlFor="control-plane-window">Window</label>
-                    <div className="select-wrap">
-                        <select
-                            id="control-plane-window"
-                            value={controlPlane.windowSeconds}
-                            onChange={(event) =>
-                                controlPlane.onWindowSecondsChange(Number(event.target.value))
-                            }
-                        >
-                            <option value={300}>Last 5 minutes</option>
-                            <option value={900}>Last 15 minutes</option>
-                            <option value={3600}>Last hour</option>
-                            <option value={21600}>Last 6 hours</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div className="filter-field" hidden={view !== 'activity'}>
-                    <label htmlFor="control-plane-actor-filter">Query actor</label>
+        <>
+            <div className="history-toolbar">
+                {view === 'activity' && (
+                    <>
+                        <SearchablePicker
+                            noun="time window"
+                            triggerLabel="Time window"
+                            value={String(controlPlane.windowSeconds)}
+                            items={windows}
+                            searchable={false}
+                            onChange={(value) => controlPlane.onWindowSecondsChange(Number(value))}
+                        />
+                        <SearchablePicker
+                            noun="actor"
+                            triggerLabel="Query actor"
+                            value={actor}
+                            items={[
+                                { value: '', label: 'All actors' },
+                                ...[...actors].sort().map((name) => ({ value: name, label: name }))
+                            ]}
+                            searchable={actors.size > 8}
+                            onChange={controlPlane.onActorFilterChange}
+                        />
+                    </>
+                )}
+                <label className="checkbox-row health-auto-refresh">
                     <input
-                        id="control-plane-actor-filter"
-                        value={controlPlane.actorFilter}
-                        onChange={(event) => controlPlane.onActorFilterChange(event.target.value)}
-                        placeholder="Filter actor..."
-                        list="control-plane-actor-options"
+                        type="checkbox"
+                        checked={controlPlane.autoRefresh}
+                        onChange={(event) => controlPlane.onAutoRefreshChange(event.target.checked)}
                     />
-                    <datalist id="control-plane-actor-options">
-                        {controlPlaneActorOptions.map((actor) => (
-                            <option key={`actor-${actor}`} value={actor} />
-                        ))}
-                    </datalist>
-                </div>
-
-                <div className="filter-field">
-                    <label htmlFor="control-plane-auto-refresh">Auto Refresh</label>
-                    <div className="select-wrap">
-                        <select
-                            id="control-plane-auto-refresh"
-                            value={controlPlane.autoRefresh ? 'on' : 'off'}
-                            onChange={(event) =>
-                                controlPlane.onAutoRefreshChange(event.target.value === 'on')
+                    <span>Auto-refresh (5s)</span>
+                </label>
+                {view === 'activity' && (
+                    <div className="history-toolbar-actions">
+                        <LabeledActionButton
+                            label="Export CSV"
+                            icon="download"
+                            title="Export queued and running queries"
+                            onClick={controlPlane.onExportCsv}
+                            disabled={managingDisabled}
+                        />
+                        <HistoryDisclosure
+                            label="Manage connection"
+                            trigger={
+                                <>
+                                    Manage connection <IconGlyph icon="chevron-down" />
+                                </>
                             }
+                            end
                         >
-                            <option value="on">On (5s)</option>
-                            <option value="off">Off</option>
-                        </select>
-                    </div>
-                </div>
-            </div>
-
-            <div className="row toolbar-actions">
-                <IconButton
-                    icon="refresh"
-                    title={
-                        controlPlane.loading
-                            ? 'Refreshing control plane...'
-                            : 'Refresh control plane'
-                    }
-                    onClick={controlPlane.onRefresh}
-                    disabled={controlPlane.loading || !datasourceId}
-                />
-                <details className="health-management">
-                    <summary>Manage connection</summary>
-                    <div className="health-management-menu">
-                        <p>Applies to this connection</p>
-                        <button
-                            type="button"
-                            onClick={
-                                controlPlane.response?.paused
-                                    ? controlPlane.onResume
-                                    : controlPlane.onPause
-                            }
-                            disabled={!controlPlane.response || controlPlane.loading}
-                        >
-                            {controlPlane.response?.paused
-                                ? 'Resume connection'
-                                : 'Pause connection'}
-                        </button>
-                        <button
-                            type="button"
-                            onClick={controlPlane.onCancelAll}
-                            disabled={!controlPlane.response || controlPlane.loading}
-                        >
-                            Cancel queued/running
-                        </button>
-                        <button
-                            type="button"
-                            onClick={controlPlane.onKillAll}
-                            disabled={!controlPlane.response || controlPlane.loading}
-                        >
-                            Kill queued/running
-                        </button>
-                    </div>
-                </details>
-                <LabeledActionButton
-                    label="Export queries"
-                    icon="download"
-                    title="Download running/queued queries as CSV"
-                    onClick={controlPlane.onExportCsv}
-                    disabled={!controlPlane.response || controlPlane.loading}
-                />
-            </div>
-
-            {controlPlane.error ? (
-                <InlineNotice tone="error">{controlPlane.error}</InlineNotice>
-            ) : null}
-
-            {controlPlane.response ? (
-                <>
-                    <div className="result-stats-grid">
-                        <div className="result-stat">
-                            <span>Paused</span>
-                            <strong>{controlPlane.response.paused ? 'Yes' : 'No'}</strong>
-                        </div>
-                        <div className="result-stat">
-                            <span>Queued</span>
-                            <strong>{controlPlane.response.queuedCount.toLocaleString()}</strong>
-                        </div>
-                        <div className="result-stat">
-                            <span>Running</span>
-                            <strong>{controlPlane.response.runningCount.toLocaleString()}</strong>
-                        </div>
-                        <div className="result-stat">
-                            <span>Pools</span>
-                            <strong>{controlPlane.response.pools.length.toLocaleString()}</strong>
-                        </div>
-                        <div className="result-stat">
-                            <span>Updated</span>
-                            <strong title={controlPlane.response.fetchedAt}>
-                                {new Date(controlPlane.response.fetchedAt).toLocaleString()}
-                            </strong>
-                        </div>
-                    </div>
-
-                    <div className="panel-inner health-latency" hidden={view !== 'activity'}>
-                        <h4>
-                            Query latency{' '}
-                            <span className="health-scope">in the selected time window</span>
-                        </h4>
-                        {controlPlane.response.latency.sampleSize === 0 ? (
-                            <p className="health-empty">
-                                No completed queries in this time window.
+                            <button
+                                type="button"
+                                onClick={pauseAction.onClick}
+                                disabled={managingDisabled}
+                            >
+                                {pauseAction.label}
+                            </button>
+                            <p className="health-management-scope">
+                                {actor
+                                    ? `Bulk actions for ${actor}`
+                                    : 'Bulk actions for all actors'}
                             </p>
+                            <button
+                                type="button"
+                                onClick={controlPlane.onCancelAll}
+                                disabled={managingDisabled}
+                            >
+                                Cancel queued/running
+                            </button>
+                            <button
+                                type="button"
+                                className="health-danger-action"
+                                onClick={controlPlane.onKillAll}
+                                disabled={managingDisabled}
+                            >
+                                Kill queued/running
+                            </button>
+                        </HistoryDisclosure>
+                    </div>
+                )}
+            </div>
+
+            {controlPlane.error && <InlineNotice tone="error">{controlPlane.error}</InlineNotice>}
+            {response ? (
+                <>
+                    <div className="health-summary" aria-label="Connection activity">
+                        {view === 'activity' ? (
+                            <>
+                                <span
+                                    className={`status-pill history-status ${response.paused ? 'tone-limited' : 'tone-success'}`}
+                                >
+                                    {response.paused ? 'Paused' : 'Queue open'}
+                                </span>
+                                <span>
+                                    <strong>{response.queuedCount.toLocaleString()}</strong> queued
+                                </span>
+                                <span>
+                                    <strong>{response.runningCount.toLocaleString()}</strong>{' '}
+                                    running
+                                </span>
+                            </>
                         ) : (
-                            <dl className="health-latency-metrics">
-                                {(
-                                    [
-                                        [
-                                            'Samples',
-                                            controlPlane.response.latency.sampleSize.toLocaleString()
-                                        ],
-                                        [
-                                            'Average',
-                                            controlPlane.response.latency.averageMs != null
-                                                ? formatDuration(
-                                                      controlPlane.response.latency.averageMs
-                                                  )
-                                                : null
-                                        ],
-                                        [
-                                            'P50',
-                                            controlPlane.response.latency.p50Ms != null
-                                                ? formatDuration(
-                                                      controlPlane.response.latency.p50Ms
-                                                  )
-                                                : null
-                                        ],
-                                        [
-                                            'P90',
-                                            controlPlane.response.latency.p90Ms != null
-                                                ? formatDuration(
-                                                      controlPlane.response.latency.p90Ms
-                                                  )
-                                                : null
-                                        ],
-                                        [
-                                            'Maximum',
-                                            controlPlane.response.latency.maxMs != null
-                                                ? formatDuration(
-                                                      controlPlane.response.latency.maxMs
-                                                  )
-                                                : null
-                                        ]
-                                    ] as const
-                                )
-                                    .filter(([, value]) => value !== null)
-                                    .map(([label, value]) => (
-                                        <div key={label}>
-                                            <dt>{label}</dt>
-                                            <dd>{value}</dd>
-                                        </div>
-                                    ))}
-                            </dl>
-                        )}
-
-                        {controlPlane.response.latency.latestErrors.length > 0 ? (
-                            <details className="health-errors">
-                                <summary>
-                                    Recent errors (
-                                    {controlPlane.response.latency.latestErrors.length})
-                                </summary>
-                                <div className="history-table-wrap">
-                                    <table className="result-table history-table control-plane-errors-table">
-                                        <thead>
-                                            <tr>
-                                                <th>Message</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {controlPlane.response.latency.latestErrors.map(
-                                                (message, index) => (
-                                                    <tr key={`err-${index}-${message}`}>
-                                                        <td className="audit-details">{message}</td>
-                                                    </tr>
-                                                )
-                                            )}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </details>
-                        ) : null}
-                    </div>
-
-                    <div className="panel-inner health-pools" hidden={view !== 'pools'}>
-                        <h4>Connection pools</h4>
-                        <div className="history-table-wrap">
-                            <table className="result-table history-table">
-                                <thead>
-                                    <tr>
-                                        <th>Credential Profile</th>
-                                        <th>Active</th>
-                                        <th>Idle</th>
-                                        <th>Total</th>
-                                        <th>Max</th>
-                                        <th>Awaiting</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {controlPlane.response.pools.length === 0 ? (
-                                        <tr>
-                                            <td colSpan={6} className="muted-id">
-                                                No pools reported.
-                                            </td>
-                                        </tr>
-                                    ) : (
-                                        controlPlane.response.pools.map((pool) => (
-                                            <tr
-                                                key={`pool-${pool.datasourceId}-${pool.credentialProfile}`}
-                                            >
-                                                <td>{pool.credentialProfile}</td>
-                                                <td>{pool.activeConnections.toLocaleString()}</td>
-                                                <td>{pool.idleConnections.toLocaleString()}</td>
-                                                <td>{pool.totalConnections.toLocaleString()}</td>
-                                                <td>{pool.maximumPoolSize.toLocaleString()}</td>
-                                                <td>
-                                                    {pool.threadsAwaitingConnection.toLocaleString()}
-                                                </td>
-                                            </tr>
-                                        ))
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-
-                    <div className="panel-inner health-active-queries" hidden={view !== 'activity'}>
-                        <h4>
-                            Active queries{' '}
-                            <span className="health-scope">
-                                {displayedActiveQueries.length} shown
+                            <span>
+                                <strong>{response.pools.length.toLocaleString()}</strong>{' '}
+                                {response.pools.length === 1 ? 'pool' : 'pools'}
                             </span>
-                        </h4>
-                        <div className="history-table-wrap">
-                            <table className="result-table history-table">
-                                <thead>
-                                    <tr>
-                                        <th>Status</th>
-                                        <th>Actor</th>
-                                        <th>Duration</th>
-                                        <th>Submitted</th>
-                                        <th>SQL</th>
-                                        <th>Actions</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {displayedActiveQueries.length === 0 ? (
-                                        <tr>
-                                            <td colSpan={6} className="muted-id">
-                                                {normalizedControlPlaneActorFilter
-                                                    ? 'No queued or running queries for this actor.'
-                                                    : 'No queued or running queries.'}
-                                            </td>
-                                        </tr>
-                                    ) : (
-                                        displayedActiveQueries.map((query) => (
-                                            <tr key={`active-${query.executionId}`}>
-                                                <td>
-                                                    <span
-                                                        className={toStatusToneClass(query.status)}
-                                                    >
-                                                        {query.status}
-                                                    </span>
-                                                </td>
-                                                <td>{query.actor}</td>
-                                                <td>{formatDuration(query.durationMs)}</td>
-                                                <td title={query.submittedAt}>
-                                                    {new Date(query.submittedAt).toLocaleString()}
-                                                </td>
-                                                <td title={query.sqlPreview}>
-                                                    <code className="inline-code">
-                                                        {query.sqlPreview}
-                                                    </code>
-                                                </td>
-                                                <td>
-                                                    <div className="row toolbar-actions">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() =>
-                                                                controlPlane.onCancelExecution(
-                                                                    query.executionId
-                                                                )
-                                                            }
-                                                            disabled={controlPlane.loading}
-                                                        >
-                                                            Cancel
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() =>
-                                                                controlPlane.onKillExecution(
-                                                                    query.executionId
-                                                                )
-                                                            }
-                                                            disabled={controlPlane.loading}
-                                                        >
-                                                            Kill
-                                                        </button>
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        ))
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
+                        )}
+                        <span className="health-summary-time">
+                            Updated <HistoryTimestamp value={response.fetchedAt} />
+                        </span>
                     </div>
+                    {view === 'activity' ? (
+                        <>
+                            <ActiveQueries
+                                queries={response.activeQueries}
+                                actor={actor}
+                                loading={loading}
+                                onCancelExecution={controlPlane.onCancelExecution}
+                                onKillExecution={controlPlane.onKillExecution}
+                            />
+                            <QueryLatency latency={response.latency} />
+                        </>
+                    ) : (
+                        <ConnectionPools pools={response.pools} />
+                    )}
                 </>
             ) : (
-                <p className="muted-id">
-                    {controlPlane.loading
-                        ? 'Loading query activity...'
+                <p className="inspection-empty" role="status">
+                    {loading
+                        ? availability.loading
                         : controlPlane.error
-                          ? 'Query activity is unavailable. Refresh to retry.'
-                          : 'No query activity data available.'}
+                          ? availability.error
+                          : availability.empty}
                 </p>
             )}
-        </div>
+        </>
     );
 }
