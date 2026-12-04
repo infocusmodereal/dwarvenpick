@@ -971,24 +971,6 @@ textarea::placeholder {
     gap: 0.6rem;
 }
 
-.admin-form-page {
-    display: grid;
-    gap: 0.9rem;
-    align-content: start;
-}
-
-.admin-form {
-    max-width: 720px;
-}
-
-.admin-form-actions {
-    margin-top: 0.75rem;
-}
-
-.admin-form-actions button {
-    max-width: 220px;
-}
-
 .form-hint {
     margin: -0.2rem 0 0;
     color: var(--muted);
@@ -7442,14 +7424,63 @@ select {
     white-space: nowrap;
 }
 
-.admin-console .admin-form-page,
 .admin-console .group-edit-layout {
     width: min(100%, 64rem);
 }
 
-.admin-console .admin-form {
+.admin-form-page {
+    display: grid;
+    gap: 1.3rem;
+    width: min(100%, 55rem);
+}
+
+.admin-form-page.is-narrow {
     width: min(100%, 38rem);
-    max-width: none;
+}
+
+.admin-form {
+    display: grid;
+    gap: 1.2rem;
+    min-width: 0;
+}
+
+.admin-form-section {
+    min-inline-size: 0;
+    margin: 0;
+    border: 0;
+    padding: 0;
+}
+
+.admin-form-section legend {
+    inline-size: 100%;
+    border-bottom: 1px solid var(--border);
+    padding: 0 0 0.48rem;
+    margin-bottom: 0.65rem;
+    color: var(--text);
+    font-size: 0.86rem;
+    font-weight: 650;
+}
+
+.admin-form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    border-top: 1px solid var(--border);
+    padding-top: 0.85rem;
+}
+
+.admin-form-optional {
+    margin-inline-start: 0.28rem;
+    font-size: 0.72rem;
+    font-weight: 400;
+}
+
+.admin-user-options {
+    display: grid;
+    align-content: center;
+    justify-items: start;
+    gap: 0.45rem;
 }
 
 .admin-console .admin-form label,
@@ -7490,15 +7521,14 @@ select {
     min-width: 0;
 }
 
-.admin-console .admin-access-form {
-    width: 100%;
-    gap: 1.1rem;
-}
-
 .admin-field-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
     gap: 0.85rem;
+}
+
+.admin-user-sign-in {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
 }
 
 .admin-field-grid > .form-field {
@@ -7514,10 +7544,8 @@ select {
     flex-wrap: wrap;
 }
 
-.admin-access-limits,
-.admin-access-permissions {
-    border-top: 1px solid var(--border);
-    padding-top: 0.9rem;
+.admin-console .admin-form .admin-query-limits-hint {
+    margin-top: 0.65rem;
 }
 
 .connection-editor-panel .datasource-admin {

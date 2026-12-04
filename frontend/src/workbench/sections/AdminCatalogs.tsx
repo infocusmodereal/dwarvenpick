@@ -105,30 +105,6 @@ function AdminCatalog<T>({
     );
 }
 
-export function AdminFormHeading({
-    title,
-    subtitle,
-    backLabel,
-    onBack
-}: {
-    title: string;
-    subtitle?: string;
-    backLabel: string;
-    onBack: () => void;
-}) {
-    return (
-        <header className="inspection-heading">
-            <div>
-                <h2>{title}</h2>
-                {subtitle && <p>{subtitle}</p>}
-            </div>
-            <button className="history-clear" type="button" onClick={onBack}>
-                {backLabel}
-            </button>
-        </header>
-    );
-}
-
 export function GroupsCatalog({
     groups,
     onCreate,
