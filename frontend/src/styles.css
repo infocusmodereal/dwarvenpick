@@ -7522,13 +7522,14 @@ select {
 }
 
 .admin-field-grid {
+    --admin-field-min-width: min(100%, 14rem);
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(var(--admin-field-min-width), 1fr));
     gap: 0.85rem;
 }
 
 .admin-user-sign-in {
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(var(--admin-field-min-width), 1fr));
 }
 
 .admin-field-grid > .form-field {
