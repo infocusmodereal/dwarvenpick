@@ -1,5 +1,5 @@
+import { HistoryStatus } from '../components/HistoryTableControls';
 import type { SystemHealthNode } from '../types';
-import { toStatusToneClass } from '../utils';
 
 type SystemHealthNodeTableProps = {
     nodes: SystemHealthNode[];
@@ -10,60 +10,62 @@ export default function SystemHealthNodeTable({
     nodes,
     emptyMessage = 'No nodes returned for this health check.'
 }: SystemHealthNodeTableProps) {
+    if (!nodes.length)
+        return (
+            <p className="inspection-empty" role="status">
+                {emptyMessage}
+            </p>
+        );
+
     return (
         <div className="history-table-wrap">
-            <table className="result-table history-table">
+            <table className="result-table history-table history-inspection-table health-node-table">
                 <thead>
                     <tr>
-                        <th>Name</th>
-                        <th>Role</th>
-                        <th>Status</th>
-                        <th>Details</th>
+                        <th scope="col">Node</th>
+                        <th scope="col">Role</th>
+                        <th scope="col">Status</th>
+                        <th scope="col">Details</th>
                     </tr>
                 </thead>
                 <tbody>
-                    {nodes.length === 0 ? (
-                        <tr>
-                            <td colSpan={4}>{emptyMessage}</td>
-                        </tr>
-                    ) : (
-                        nodes.map((node, index) => (
-                            <tr key={`health-node-${node.name}-${node.role ?? 'unknown'}-${index}`}>
-                                <td>{node.name}</td>
-                                <td>{node.role ?? '-'}</td>
+                    {nodes.map((node, index) => {
+                        const details = Object.entries(node.details ?? {});
+                        return (
+                            <tr key={`${node.name}-${node.role ?? 'unknown'}-${index}`}>
                                 <td>
-                                    <span className={toStatusToneClass(node.status)}>
-                                        {node.status}
-                                    </span>
+                                    <strong className="history-cell-text" title={node.name}>
+                                        {node.name}
+                                    </strong>
                                 </td>
-                                <td className="history-query audit-details">
-                                    {Object.keys(node.details ?? {}).length > 0 ? (
+                                <td>{node.role ?? '—'}</td>
+                                <td>
+                                    <HistoryStatus status={node.status} />
+                                </td>
+                                <td>
+                                    {details.length > 0 ? (
                                         <details className="health-node-details">
-                                            <summary>
-                                                View details ({Object.keys(node.details).length})
-                                            </summary>
-                                            <dl className="inspection-detail-fields">
-                                                {Object.entries(node.details).map(
-                                                    ([key, value]) => (
-                                                        <div key={key}>
-                                                            <dt>{key}</dt>
-                                                            <dd>
-                                                                {typeof value === 'object'
-                                                                    ? JSON.stringify(value, null, 2)
-                                                                    : String(value)}
-                                                            </dd>
-                                                        </div>
-                                                    )
-                                                )}
+                                            <summary>View details ({details.length})</summary>
+                                            <dl className="history-detail-fields">
+                                                {details.map(([key, value]) => (
+                                                    <div key={key}>
+                                                        <dt>{key}</dt>
+                                                        <dd>
+                                                            {typeof value === 'object'
+                                                                ? JSON.stringify(value, null, 2)
+                                                                : String(value)}
+                                                        </dd>
+                                                    </div>
+                                                ))}
                                             </dl>
                                         </details>
                                     ) : (
-                                        '-'
+                                        '—'
                                     )}
                                 </td>
                             </tr>
-                        ))
-                    )}
+                        );
+                    })}
                 </tbody>
             </table>
         </div>
