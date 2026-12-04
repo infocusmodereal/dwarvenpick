@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import type { ManagedDatasourceResponse } from '../types';
-import { IconButton, IconGlyph, LabeledActionButton } from '../components/WorkbenchIcons';
+import HistoryDisclosure from '../components/HistoryDisclosure';
+import InlineNotice from '../components/InlineNotice';
 import SearchablePicker from '../components/SearchablePicker';
+import { IconButton, IconGlyph, LabeledActionButton } from '../components/WorkbenchIcons';
 import { engineNames } from '../constants';
 import { resolveDatasourceIcon } from '../icons';
 
@@ -9,15 +11,20 @@ type Props = {
     connections: ManagedDatasourceResponse[];
     deleting: boolean;
     reencrypting: boolean;
+    errorMessage?: string;
+    successMessage?: string;
     onCreate: () => void;
     onEdit: (id: string) => void;
     onDelete: (connection: ManagedDatasourceResponse) => void;
     onReencrypt: () => void;
 };
+
 export default function ConnectionsCatalog({
     connections,
     deleting,
     reencrypting,
+    errorMessage,
+    successMessage,
     onCreate,
     onEdit,
     onDelete,
@@ -26,6 +33,8 @@ export default function ConnectionsCatalog({
     const [search, setSearch] = useState('');
     const [engine, setEngine] = useState('');
     const engines = Array.from(new Set(connections.map((connection) => connection.engine))).sort();
+    const normalizedSearch = search.trim().toLowerCase();
+    const hasFilters = Boolean(normalizedSearch || engine);
     const filtered = connections.filter(
         (connection) =>
             (!engine || connection.engine === engine) &&
@@ -38,137 +47,192 @@ export default function ConnectionsCatalog({
             ]
                 .join(' ')
                 .toLowerCase()
-                .includes(search.trim().toLowerCase())
+                .includes(normalizedSearch)
     );
+
     return (
-        <section
-            className="connection-list-view compact-connections"
-            aria-label="Connections catalog"
-        >
+        <section className="panel history-panel" aria-label="Connections catalog">
             <header className="inspection-heading">
-                <div>
-                    <h2>Connections</h2>
-                    <p>Manage engines, endpoints and access profiles</p>
-                </div>
-                <LabeledActionButton
-                    icon="new"
-                    label="Create Connection"
-                    title="Create connection"
-                    onClick={onCreate}
-                />
+                <h2>Connections</h2>
             </header>
-            <div className="connections-tools">
+            <div className="history-toolbar">
                 <label className="inspection-search">
                     <IconGlyph icon="search" />
                     <input
+                        type="search"
                         aria-label="Search connections"
                         placeholder="Search connections"
                         value={search}
                         onChange={(event) => setSearch(event.target.value)}
                     />
                 </label>
-                <div className="connections-engine-filter">
-                    <span aria-hidden>Engine</span>
-                    <SearchablePicker
-                        noun="engine"
-                        triggerLabel="Filter connections by engine"
-                        value={engine}
-                        searchable={false}
-                        items={[
-                            { value: '', label: 'All engines' },
-                            ...engines.map((value) => ({
-                                value,
-                                label: engineNames[value] ?? value
-                            }))
-                        ]}
-                        onChange={setEngine}
-                    />
-                </div>
-                <span className="inspection-count">
-                    {filtered.length} of {connections.length} connections
-                </span>
-                <details className="connections-maintenance">
-                    <summary>Maintenance</summary>
+                <SearchablePicker
+                    noun="engine"
+                    triggerLabel="Filter connections by engine"
+                    value={engine}
+                    searchable={false}
+                    items={[
+                        { value: '', label: 'All engines' },
+                        ...engines.map((value) => ({ value, label: engineNames[value] ?? value }))
+                    ]}
+                    onChange={setEngine}
+                />
+                {hasFilters && (
                     <button
                         type="button"
-                        disabled={reencrypting}
-                        title="Re-encrypt stored credentials with the current server key"
-                        onClick={onReencrypt}
+                        className="history-clear"
+                        onClick={() => {
+                            setSearch('');
+                            setEngine('');
+                        }}
                     >
-                        {reencrypting ? 'Re-encrypting...' : 'Re-encrypt Credentials'}
+                        Clear filters
                     </button>
-                </details>
+                )}
+                <div className="history-toolbar-actions">
+                    <HistoryDisclosure
+                        label="Maintenance"
+                        trigger={
+                            <>
+                                <IconGlyph icon="settings" /> Maintenance
+                            </>
+                        }
+                        end
+                    >
+                        <button
+                            type="button"
+                            disabled={reencrypting}
+                            title="Re-encrypt stored credentials with the current server key"
+                            onClick={onReencrypt}
+                        >
+                            {reencrypting ? 'Re-encrypting…' : 'Re-encrypt credentials'}
+                        </button>
+                    </HistoryDisclosure>
+                    <LabeledActionButton
+                        icon="new"
+                        label="New connection"
+                        title="Create connection"
+                        onClick={onCreate}
+                        variant="primary"
+                    />
+                </div>
             </div>
-            <div className="connections-table-wrap">
-                <table className="result-table connections-table">
-                    <thead>
-                        <tr>
-                            <th>Connection</th>
-                            <th>Engine</th>
-                            <th>Endpoint</th>
-                            <th>Database</th>
-                            <th>Profiles</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {filtered.length === 0 ? (
-                            <tr>
-                                <td colSpan={6}>
-                                    {connections.length
-                                        ? 'No connections match these filters.'
-                                        : 'No connections configured yet.'}
-                                </td>
-                            </tr>
-                        ) : (
-                            filtered.map((connection) => (
-                                <tr key={connection.id}>
-                                    <td>
-                                        <div className="connection-name-cell">
-                                            <img
-                                                src={resolveDatasourceIcon(connection.engine)}
-                                                alt=""
-                                                width={26}
-                                                height={26}
-                                            />
-                                            <div>
-                                                <strong>{connection.name}</strong>
-                                                {connection.id !== connection.name && (
-                                                    <small>{connection.id}</small>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </td>
-                                    <td>{connection.engine}</td>
-                                    <td>
-                                        <span className="connection-endpoint">
-                                            {connection.host}:{connection.port}
-                                        </span>
-                                    </td>
-                                    <td>{connection.database || '—'}</td>
-                                    <td>{connection.credentialProfiles.length}</td>
-                                    <td>
-                                        <div className="connection-row-actions">
-                                            <IconButton
-                                                icon="rename"
-                                                title={`Edit ${connection.name}`}
-                                                onClick={() => onEdit(connection.id)}
-                                            />
-                                            <IconButton
-                                                icon="delete"
-                                                title={`Delete ${connection.name}`}
-                                                variant="danger"
-                                                disabled={deleting}
-                                                onClick={() => onDelete(connection)}
-                                            />
-                                        </div>
-                                    </td>
-                                </tr>
-                            ))
-                        )}
-                    </tbody>
-                </table>
-            </div>
+            {errorMessage && <InlineNotice tone="error">{errorMessage}</InlineNotice>}
+            {successMessage && <InlineNotice tone="success">{successMessage}</InlineNotice>}
+            {filtered.length ? (
+                <>
+                    <div className="history-split">
+                        <div className="history-table-wrap">
+                            <table className="result-table history-table history-inspection-table connections-table">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Connection</th>
+                                        <th scope="col" className="connection-endpoint-column">
+                                            Endpoint
+                                        </th>
+                                        <th scope="col" className="connection-database-column">
+                                            Database
+                                        </th>
+                                        <th scope="col" className="connection-profiles-column">
+                                            Profiles
+                                        </th>
+                                        <th scope="col" className="connection-actions-column">
+                                            Actions
+                                        </th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {filtered.map((connection) => {
+                                        const engineName =
+                                            engineNames[connection.engine] ?? connection.engine;
+                                        const endpoint = `${connection.host}:${connection.port}`;
+                                        const subtitle =
+                                            connection.id === connection.name
+                                                ? engineName
+                                                : `${engineName} · ${connection.id}`;
+                                        return (
+                                            <tr key={connection.id}>
+                                                <td>
+                                                    <div className="connection-name-cell">
+                                                        <span className="editor-connection-icon">
+                                                            <img
+                                                                src={resolveDatasourceIcon(
+                                                                    connection.engine
+                                                                )}
+                                                                alt=""
+                                                            />
+                                                        </span>
+                                                        <div>
+                                                            <strong
+                                                                className="history-cell-text"
+                                                                title={connection.name}
+                                                            >
+                                                                {connection.name}
+                                                            </strong>
+                                                            <small
+                                                                className="history-cell-text"
+                                                                title={subtitle}
+                                                            >
+                                                                {subtitle}
+                                                            </small>
+                                                        </div>
+                                                    </div>
+                                                </td>
+                                                <td>
+                                                    <span
+                                                        className="history-cell-text connection-endpoint"
+                                                        title={endpoint}
+                                                    >
+                                                        {endpoint}
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span
+                                                        className="history-cell-text"
+                                                        title={connection.database}
+                                                    >
+                                                        {connection.database || '—'}
+                                                    </span>
+                                                </td>
+                                                <td>{connection.credentialProfiles.length}</td>
+                                                <td>
+                                                    <div className="catalog-row-actions">
+                                                        <IconButton
+                                                            icon="rename"
+                                                            title={`Edit ${connection.name}`}
+                                                            onClick={() => onEdit(connection.id)}
+                                                        />
+                                                        <IconButton
+                                                            icon="delete"
+                                                            title={`Delete ${connection.name}`}
+                                                            variant="danger"
+                                                            disabled={deleting}
+                                                            onClick={() => onDelete(connection)}
+                                                        />
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <footer className="inspection-footer history-footer">
+                        <span>
+                            {hasFilters
+                                ? `${filtered.length} of ${connections.length} connections`
+                                : `${connections.length} ${connections.length === 1 ? 'connection' : 'connections'}`}
+                        </span>
+                    </footer>
+                </>
+            ) : (
+                <p className="inspection-empty" role="status">
+                    {hasFilters
+                        ? 'No connections match these filters.'
+                        : 'No connections configured yet.'}
+                </p>
+            )}
         </section>
     );
 }

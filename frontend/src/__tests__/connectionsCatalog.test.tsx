@@ -36,6 +36,7 @@ describe('Connections catalog', () => {
         const onEdit = vi.fn(),
             onCreate = vi.fn(),
             onDelete = vi.fn();
+        const onReencrypt = vi.fn();
         render(
             <ConnectionsCatalog
                 connections={connections}
@@ -44,7 +45,7 @@ describe('Connections catalog', () => {
                 onCreate={onCreate}
                 onEdit={onEdit}
                 onDelete={onDelete}
-                onReencrypt={vi.fn()}
+                onReencrypt={onReencrypt}
             />
         );
         const engine = screen.getByRole('button', { name: 'Filter connections by engine' });
@@ -62,8 +63,15 @@ describe('Connections catalog', () => {
         });
         fireEvent.click(screen.getByRole('button', { name: 'Edit analytics' }));
         expect(onEdit).toHaveBeenCalledWith('pg');
-        fireEvent.click(screen.getByRole('button', { name: 'Create Connection' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+        expect(screen.getByLabelText('Search connections')).toHaveValue('');
+        expect(screen.getByText('lake')).toBeVisible();
+        fireEvent.click(screen.getByRole('button', { name: 'New connection' }));
         expect(onCreate).toHaveBeenCalledOnce();
+        const maintenance = screen.getByLabelText('Maintenance');
+        fireEvent.click(maintenance);
+        fireEvent.click(screen.getByRole('button', { name: 'Re-encrypt credentials' }));
+        expect(onReencrypt).toHaveBeenCalledOnce();
         expect(onDelete).not.toHaveBeenCalled();
     });
 });

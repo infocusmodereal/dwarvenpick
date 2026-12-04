@@ -11,7 +11,20 @@ import { IconGlyph } from './WorkbenchIcons';
 
 type PickerItem = { value: string; label: string; iconLabel?: string; icon?: string };
 type Props = {
-    noun: 'connection' | 'schema' | 'profile' | 'status' | 'page size' | 'engine';
+    noun:
+        | 'connection'
+        | 'schema'
+        | 'profile'
+        | 'status'
+        | 'page size'
+        | 'engine'
+        | 'user'
+        | 'actor'
+        | 'action'
+        | 'outcome'
+        | 'space'
+        | 'group'
+        | 'time window';
     searchable?: boolean;
     placement?: 'bottom' | 'top';
     triggerLabel: string;
@@ -19,6 +32,8 @@ type Props = {
     items: PickerItem[];
     disabled?: boolean;
     children?: ReactNode;
+    onOpen?: () => void;
+    statusMessage?: string;
     onChange: (value: string) => void;
 };
 export default function SearchablePicker({
@@ -30,6 +45,8 @@ export default function SearchablePicker({
     items,
     disabled = false,
     children,
+    onOpen,
+    statusMessage,
     onChange
 }: Props) {
     const [open, setOpen] = useState(false);
@@ -45,6 +62,13 @@ export default function SearchablePicker({
         profile: 'profiles',
         status: 'statuses',
         engine: 'engines',
+        user: 'users',
+        actor: 'actors',
+        action: 'actions',
+        outcome: 'outcomes',
+        space: 'spaces',
+        group: 'groups',
+        'time window': 'time windows',
         'page size': 'page sizes'
     }[noun];
     const selected = items.find((item) => item.value === value);
@@ -156,6 +180,7 @@ export default function SearchablePicker({
                         )
                     );
                     setOpen(!open);
+                    if (!open) onOpen?.();
                 }}
             >
                 {children ?? (
@@ -228,7 +253,11 @@ export default function SearchablePicker({
                             </li>
                         ))}
                     </ul>
-                    {!options.length && <p role="status">No matching {plural}</p>}
+                    {statusMessage ? (
+                        <p role="status">{statusMessage}</p>
+                    ) : (
+                        !options.length && <p role="status">No matching {plural}</p>
+                    )}
                 </div>
             )}
         </div>

@@ -596,6 +596,7 @@ export type IconGlyph =
     | 'align-start-horizontal'
     | 'activity'
     | 'file-text'
+    | 'folder'
     | 'key-round'
     | 'shield-check'
     | 'settings'

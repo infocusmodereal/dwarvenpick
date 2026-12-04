@@ -1,49 +1,35 @@
 import type { SystemHealthResponse } from '../types';
+import { healthNumber, healthText } from './healthDetails';
+import SystemHealthMetrics from './SystemHealthMetrics';
 import SystemHealthNodeTable from './SystemHealthNodeTable';
 
 type PostgresSystemHealthViewProps = {
     response: SystemHealthResponse;
 };
 
-const asNumber = (value: unknown): number | null => {
-    if (typeof value === 'number' && Number.isFinite(value)) {
-        return value;
-    }
-    if (typeof value === 'string') {
-        const parsed = Number(value);
-        return Number.isFinite(parsed) ? parsed : null;
-    }
-    return null;
-};
-
 export default function PostgresSystemHealthView({ response }: PostgresSystemHealthViewProps) {
-    const serverVersion = response.details?.serverVersion as string | undefined;
-    const uptimeSeconds = asNumber(response.details?.uptimeSeconds);
-    const standbyCount = asNumber(response.details?.standbyCount);
+    const serverVersion = healthText(response.details?.serverVersion);
+    const uptimeSeconds = healthNumber(response.details?.uptimeSeconds);
+    const standbyCount = healthNumber(response.details?.standbyCount);
 
     return (
-        <div className="panel-inner">
+        <div className="health-section">
             <h3>PostgreSQL Cluster</h3>
-            <div className="result-stats-grid">
-                {serverVersion ? (
-                    <div className="result-stat">
-                        <span>Version</span>
-                        <strong>{serverVersion}</strong>
-                    </div>
-                ) : null}
-                {typeof uptimeSeconds === 'number' ? (
-                    <div className="result-stat">
-                        <span>Uptime (s)</span>
-                        <strong>{Math.max(0, Math.floor(uptimeSeconds)).toLocaleString()}</strong>
-                    </div>
-                ) : null}
-                {typeof standbyCount === 'number' ? (
-                    <div className="result-stat">
-                        <span>Standbys</span>
-                        <strong>{standbyCount.toLocaleString()}</strong>
-                    </div>
-                ) : null}
-            </div>
+            <SystemHealthMetrics
+                metrics={[
+                    ['Version', serverVersion],
+                    [
+                        'Uptime (s)',
+                        typeof uptimeSeconds === 'number'
+                            ? Math.max(0, Math.floor(uptimeSeconds)).toLocaleString()
+                            : null
+                    ],
+                    [
+                        'Standbys',
+                        typeof standbyCount === 'number' ? standbyCount.toLocaleString() : null
+                    ]
+                ]}
+            />
             <SystemHealthNodeTable nodes={response.nodes} />
         </div>
     );
