@@ -153,8 +153,9 @@ dwarvenpick query \
 
 Run `dwarvenpick mcp` as a local stdio server from an MCP client. It lists available connections, inspects schema
 metadata, and runs single SQL statements with an explicit authorized credential profile. Dwarvenpick applies the
-signed-in account's RBAC and audit rules, including justification requirements for writes. The tools support
-paginated JSON results and governed CSV exports to a local file. See the
+signed-in account's RBAC and audit rules, including justification requirements for writes. Use the execution ID
+to check status, wait asynchronously, cancel or retrieve results. The tools support paginated JSON and governed
+CSV exports to a local file. See the
 [MCP setup guide](https://github.com/infocusmodereal/dwarvenpick/blob/main/docs/cli.md#connect-an-mcp-client).
 
 ## Development

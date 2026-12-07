@@ -23,7 +23,7 @@ internal object QuerySubmissionIdentity {
             when (mode) {
                 QuerySubmissionMode.STANDARD -> "query-idempotency"
                 QuerySubmissionMode.SINGLE_STATEMENT -> "single-statement-idempotency"
-                QuerySubmissionMode.READ_ONLY_STATEMENT -> error("Read-only submissions do not support Idempotency-Key.")
+                QuerySubmissionMode.READ_ONLY_STATEMENT -> "read-only-statement-idempotency"
             }
         val fingerprint = sha256Hex("$namespace:$actorId:$key")
         return UUID(

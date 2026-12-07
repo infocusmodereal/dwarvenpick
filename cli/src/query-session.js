@@ -23,6 +23,10 @@ export async function authenticate(client, config) {
   });
 }
 
+export function isActiveQueryStatus(status) {
+  return status === 'QUEUED' || status === 'RUNNING';
+}
+
 export async function waitForQuery(client, executionId, config, streams = process, signalTarget = process) {
   const deadline = config.timeoutMs === undefined ? Infinity : Date.now() + config.timeoutMs;
   let interrupted = false;
@@ -40,7 +44,7 @@ export async function waitForQuery(client, executionId, config, streams = proces
       }
 
       const status = await client.queryStatus(executionId);
-      if (!['QUEUED', 'RUNNING'].includes(status.status)) {
+      if (!isActiveQueryStatus(status.status)) {
         return status;
       }
       if (!config.quiet) {

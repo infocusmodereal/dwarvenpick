@@ -61,10 +61,11 @@ export class DwarvenpickClient {
     });
   }
 
-  async submitReadOnlyQuery(request) {
+  async submitReadOnlyQuery(request, idempotencyKey) {
     return this.request('/api/queries/read-only', {
       method: 'POST',
       csrf: true,
+      idempotencyKey,
       body: request,
     });
   }
@@ -78,8 +79,8 @@ export class DwarvenpickClient {
     });
   }
 
-  async queryStatus(executionId) {
-    return this.request(`/api/queries/${encodeURIComponent(executionId)}`);
+  async queryStatus(executionId, { signal } = {}) {
+    return this.request(`/api/queries/${encodeURIComponent(executionId)}`, { signal });
   }
 
   async cancelQuery(executionId) {
@@ -141,7 +142,7 @@ export class DwarvenpickClient {
     return this.csrfToken;
   }
 
-  async request(path, { method = 'GET', body, csrf = false, idempotencyKey } = {}) {
+  async request(path, { method = 'GET', body, csrf = false, idempotencyKey, signal } = {}) {
     const headers = {
       Accept: 'application/json',
     };
@@ -168,6 +169,7 @@ export class DwarvenpickClient {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      ...(signal && { signal }),
     });
 
     this.cookieJar.storeFrom(response.headers);

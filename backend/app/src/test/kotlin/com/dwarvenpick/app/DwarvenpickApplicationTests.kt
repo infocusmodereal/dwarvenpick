@@ -708,6 +708,32 @@ class DwarvenpickApplicationTests {
     }
 
     @Test
+    fun `read only request key recovers only the same read only execution`() {
+        val analyst = loginLocalUser("analyst", "Analyst123!")
+        val endpoint = "/api/queries/read-only"
+        val key = UUID.randomUUID().toString()
+
+        fun submit(
+            route: String,
+            sql: String = "SELECT 1",
+        ) = mockMvc.perform(
+            post(route)
+                .with(csrf())
+                .cookie(*analyst)
+                .header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"datasourceId":"trino-warehouse","credentialProfile":"analyst-ro","sql":"$sql"}"""),
+        )
+
+        val otherRoute = submit("/api/queries/single-statement").andExpect(status().isOk).andReturn()
+        val readOnly = submit(endpoint).andExpect(status().isOk).andReturn()
+        val executionId = jsonPathValue(readOnly, "$.executionId")
+        assertThat(executionId).isNotEqualTo(jsonPathValue(otherRoute, "$.executionId"))
+        submit(endpoint).andExpect(status().isOk).andExpect(jsonPath("$.executionId").value(executionId))
+        submit(endpoint, "SELECT 2").andExpect(status().isConflict)
+    }
+
+    @Test
     fun `read only submission uses the effective profile execution limits`() {
         val analyst = loginLocalUser("analyst", "Analyst123!")
         val request =

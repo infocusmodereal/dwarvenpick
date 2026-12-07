@@ -99,9 +99,7 @@ class QueryController(
                 .status(HttpStatus.LOCKED)
                 .body(ErrorResponse("Connection '$datasourceId' is paused by an administrator."))
         }
-        // Read-only submissions cannot replay executions created through the unrestricted route.
-        val idempotencyKey =
-            httpServletRequest.getHeader("Idempotency-Key").takeUnless { mode == QuerySubmissionMode.READ_ONLY_STATEMENT }
+        val idempotencyKey = httpServletRequest.getHeader("Idempotency-Key")
         return try {
             require(mode == QuerySubmissionMode.STANDARD || !request.credentialProfile.isNullOrBlank()) {
                 "An explicit credential profile is required."

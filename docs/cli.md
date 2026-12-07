@@ -90,9 +90,12 @@ executable, set `command` to the installed executable's absolute path.
 | --- | --- |
 | `list_connections` | Lists available connections and their authorized credential profiles, with permissions, limits and justification rules. |
 | `inspect_schema` | Lists schemas, tables or columns visible to an explicit credential profile. A separate search scope finds matching objects. |
-| `run_read_only_query` | Runs one statement with an explicit read-only profile and returns the first page, execution ID and next-page token. |
-| `run_query` | Runs one statement with an explicit authorized profile, including writes when permitted. Returns the first page and execution ID. |
-| `get_query_results` | Reads another JSON page using the execution ID and next-page token. Set `pageSize` to request up to 1,000 rows. |
+| `run_read_only_query` | Submits one statement with an explicit read-only profile and returns the execution ID and status. |
+| `run_query` | Submits one statement with an explicit authorized profile, including writes when permitted. Returns the execution ID and status. |
+| `get_query_status` | Checks the execution's current state. |
+| `wait_query` | Waits for execution to finish or the wait to expire. |
+| `cancel_query` | Requests cancellation from the backend. |
+| `get_query_results` | Reads a JSON page of a successful execution using the execution ID and optional page token. |
 | `export_query_results` | Exports the query's stored results to a new local CSV file using the backend's export endpoint. |
 
 The profile-aware MCP tools require Dwarvenpick v0.53.0 or later. Choose a connection and profile from
@@ -101,14 +104,22 @@ The profile-aware MCP tools require Dwarvenpick v0.53.0 or later. Choose a conne
 the same profile limits, authorization and audit rules as the CLI. When required, pass a change ticket or
 reason in `justification`. `DWARVENPICK_JUSTIFICATION` supplies the default.
 
-For `run_query`, an optional UUID `requestId` identifies a single submission for the signed-in account.
-The tool generates one if omitted and reports it when submission cannot be confirmed. Check Query History
-before retrying a write. To recover the same submission, use the original request ID and arguments.
+Both submission tools return as soon as Dwarvenpick accepts the query. Supply a UUID as `requestId` if you
+need to recover a submission after losing the response or restarting the MCP process. The tool generates
+one if omitted. To recover the same execution, call the same tool with the original request ID and
+arguments. Dwarvenpick deduplicates matching submissions for the signed-in account and rejects reuse of
+that ID with different arguments. Check Query History before starting another write if its outcome is uncertain.
 
-The first page defaults to 25 rows and accepts up to 100. Use `get_query_results` with its `executionId` and
-`nextPageToken` as `pageToken` until the next token is null. `rowLimitReached` indicates whether the backend hit
-its execution limit. Page retrieval and export accept recent execution IDs from the current MCP session.
-If a page exceeds the MCP response size limit, request a smaller page.
+Use `get_query_status` for an immediate check or `wait_query` to wait for a terminal status. The default wait
+is 10 seconds, configurable up to 20 seconds with `timeoutMs`. If the wait expires or the client stops waiting,
+the query continues under its profile limits. Use the same execution ID to wait again. Only `cancel_query`
+requests backend cancellation.
+
+Once the query succeeds, use `get_query_results` with its `executionId` and pass each returned
+`nextPageToken` back as `pageToken` until the token is null. Pages default to 25 rows and accept up to 1,000.
+`rowLimitReached` indicates whether execution hit its row limit. Status, wait, cancel, results and export use
+recent execution IDs tracked in the current MCP session. If a page exceeds the response size limit,
+request a smaller page.
 
 CSV exports use the same backend export permissions, row limit and audit trail as the CLI. The tool returns the
 absolute local path and URI of the finished file. Set `DWARVENPICK_MCP_EXPORT_DIR` in the launch environment to choose
