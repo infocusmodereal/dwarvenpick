@@ -178,7 +178,11 @@ class QueryExecutionManager(
         policy: QueryAccessPolicy,
         idempotencyKey: String? = null,
         actorId: String? = null,
+        requireReadOnly: Boolean = false,
     ): QueryExecutionResponse {
+        if (requireReadOnly && !policy.readOnly) {
+            throw QueryReadOnlyViolationException("The effective credential profile must be read-only.")
+        }
         val normalizedSql = request.sql.trim()
         val statementSegments =
             SqlStatementSplitter
@@ -189,6 +193,9 @@ class QueryExecutionManager(
 
         if (statementSegments.isEmpty()) {
             throw IllegalArgumentException("SQL is empty.")
+        }
+        require(!requireReadOnly || (!request.scriptMode && statementSegments.size == 1)) {
+            "Only one statement is allowed for this read-only query."
         }
 
         val hasWriteIntent = statementSegments.any { segment -> !SqlSafety.isReadOnlySql(segment.sql, policy.engine) }
@@ -221,10 +228,11 @@ class QueryExecutionManager(
         val executionId = QuerySubmissionIdentity.executionId(idempotencyKey, actorId)
 
         val effectiveLimits = queryExecutionLimitPolicy.resolve(policy)
-        val maxRows = effectiveLimits.maxRowsPerQuery
+        val maxRows = if (requireReadOnly) effectiveLimits.maxRowsPerQuery.coerceAtMost(100) else effectiveLimits.maxRowsPerQuery
         val maxBufferedBytes = queryExecutionProperties.maxBufferedBytes.coerceAtLeast(1L)
         val maxCellBytes = queryExecutionProperties.maxCellBytes.coerceAtLeast(1)
-        val maxRuntimeSeconds = effectiveLimits.maxRuntimeSeconds
+        val maxRuntimeSeconds =
+            if (requireReadOnly) effectiveLimits.maxRuntimeSeconds.coerceAtMost(30) else effectiveLimits.maxRuntimeSeconds
         val concurrencyLimit = effectiveLimits.concurrencyLimit
 
         val record =

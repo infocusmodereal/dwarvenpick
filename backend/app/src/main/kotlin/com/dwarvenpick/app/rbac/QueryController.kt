@@ -69,6 +69,20 @@ class QueryController(
         @Valid @RequestBody request: QueryExecutionRequest,
         authentication: Authentication,
         httpServletRequest: HttpServletRequest,
+    ): ResponseEntity<Any> = submitQuery(request, authentication, httpServletRequest, requireReadOnly = false)
+
+    @PostMapping("/read-only")
+    fun executeReadOnlyQuery(
+        @Valid @RequestBody request: QueryExecutionRequest,
+        authentication: Authentication,
+        httpServletRequest: HttpServletRequest,
+    ): ResponseEntity<Any> = submitQuery(request, authentication, httpServletRequest, requireReadOnly = true)
+
+    private fun submitQuery(
+        request: QueryExecutionRequest,
+        authentication: Authentication,
+        httpServletRequest: HttpServletRequest,
+        requireReadOnly: Boolean,
     ): ResponseEntity<Any> {
         val principal = authenticatedPrincipalResolver.resolve(authentication)
         val datasourceId = request.datasourceId.trim()
@@ -77,7 +91,12 @@ class QueryController(
                 .status(HttpStatus.LOCKED)
                 .body(ErrorResponse("Connection '$datasourceId' is paused by an administrator."))
         }
+        // Read-only submissions cannot replay executions created through the unrestricted route.
+        val idempotencyKey = httpServletRequest.getHeader("Idempotency-Key").takeUnless { requireReadOnly }
         return try {
+            require(!requireReadOnly || !request.credentialProfile.isNullOrBlank()) {
+                "An explicit read-only credential profile is required."
+            }
             val accessPolicy =
                 rbacService.resolveQueryAccessPolicy(
                     principal = principal,
@@ -90,8 +109,9 @@ class QueryController(
                     ipAddress = httpServletRequest.remoteAddr,
                     request = request,
                     policy = accessPolicy,
-                    idempotencyKey = httpServletRequest.getHeader("Idempotency-Key"),
+                    idempotencyKey = idempotencyKey,
                     actorId = principal.userId,
+                    requireReadOnly = requireReadOnly,
                 )
             ResponseEntity.ok(response)
         } catch (ex: QueryAccessDeniedException) {

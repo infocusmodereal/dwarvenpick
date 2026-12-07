@@ -38,6 +38,7 @@ The CLI version should match the app release version shown by `/api/version` and
 
 ```bash
 cd cli
+npm ci
 npm link
 ```
 
@@ -59,6 +60,44 @@ export DWARVENPICK_JUSTIFICATION=<change-ticket-or-reason>
 ```
 
 `DWARVENPICK_AUTH=auto` prefers LDAP when it is enabled and falls back to Local auth.
+
+## Connect an MCP client
+
+Install the CLI from the matching release, then configure your MCP client to start `dwarvenpick mcp` over stdio.
+The server runs as a local subprocess and makes authenticated API requests to the instance in `DWARVENPICK_URL`.
+Use HTTPS for remote instances. HTTP is available on loopback for local development.
+
+```json
+{
+  "mcpServers": {
+    "dwarvenpick": {
+      "command": "dwarvenpick",
+      "args": ["mcp"],
+      "env": {
+        "DWARVENPICK_URL": "https://dwarvenpick.example.com",
+        "DWARVENPICK_AUTH": "ldap"
+      }
+    }
+  }
+}
+```
+
+Supply `DWARVENPICK_USERNAME` and `DWARVENPICK_PASSWORD` to the launched process from your client's environment
+or secret manager. Some clients require explicitly forwarding these variables. If the client cannot find the
+executable, set `command` to the installed executable's absolute path.
+
+| Tool | Use |
+| --- | --- |
+| `list_connections` | Lists the connections visible to the signed-in account and the effective profiles eligible for read-only queries. |
+| `inspect_schema` | Lists schemas for a connection, tables for a schema, or columns for a specific table. A separate search scope finds matching objects. |
+| `run_read_only_query` | Runs one statement with an explicit, effective read-only credential profile and returns a bounded preview. |
+
+Read-only query execution requires Dwarvenpick v0.53.0 or later. From `list_connections`, select a connection and
+profile. Then call `run_read_only_query` with those IDs and SQL such as `SELECT 1 AS value`. Dwarvenpick applies
+the existing authorization and audit rules, a ceiling of 100 rows and 30 seconds of execution, and any stricter
+limits of the profile. The preview defaults to 25 rows and reports whether more rows were available or the backend
+hit its row limit. If a profile requires justification, set `DWARVENPICK_JUSTIFICATION` before launching the server.
+For a response that exceeds the MCP size limit, narrow the metadata scope or select fewer columns and rows.
 
 ## List connections
 

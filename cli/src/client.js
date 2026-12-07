@@ -1,10 +1,11 @@
 export class DwarvenpickClient {
-  constructor({ baseUrl, fetchImpl = fetch }) {
+  constructor({ baseUrl, fetchImpl = fetch, maxResponseBytes }) {
     if (!baseUrl) {
       throw new Error('A dwarvenpick URL is required.');
     }
     this.baseUrl = baseUrl.replace(/\/+$/, '');
     this.fetchImpl = fetchImpl;
+    this.maxResponseBytes = maxResponseBytes;
     this.cookieJar = new CookieJar();
     this.csrfToken = null;
   }
@@ -46,9 +47,22 @@ export class DwarvenpickClient {
     return this.request('/api/datasources');
   }
 
+  async inspectSchema(datasourceId, selection) {
+    const params = new URLSearchParams(selection);
+    return this.request(`/api/datasources/${encodeURIComponent(datasourceId)}/schema-browser?${params}`);
+  }
+
   async submitQuery(request) {
     await this.ensureCsrfToken();
     return this.request('/api/queries', {
+      method: 'POST',
+      csrf: true,
+      body: request,
+    });
+  }
+
+  async submitReadOnlyQuery(request) {
+    return this.request('/api/queries/read-only', {
       method: 'POST',
       csrf: true,
       body: request,
@@ -141,7 +155,7 @@ export class DwarvenpickClient {
 
     this.cookieJar.storeFrom(response.headers);
 
-    const responseBody = await readResponseBody(response);
+    const responseBody = await readResponseBody(response, this.maxResponseBytes);
 
     if (!response.ok) {
       const message = responseErrorMessage(responseBody, response.statusText, response.status);
@@ -152,11 +166,26 @@ export class DwarvenpickClient {
   }
 }
 
-async function readResponseBody(response) {
-  const responseText = await response.text();
+async function readResponseBody(response, maxBytes) {
+  const responseText = maxBytes === undefined ? await response.text() : await readBoundedText(response, maxBytes);
   const contentType = response.headers.get('content-type') || '';
   return contentType.includes('application/json') && responseText ? JSON.parse(responseText) : responseText;
 }
+
+async function readBoundedText(response, maxBytes) {
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of response.body ?? []) {
+    length += chunk.byteLength;
+    if (length > maxBytes) {
+      throw new ResponseTooLargeError();
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, length).toString('utf8');
+}
+
+export class ResponseTooLargeError extends Error {}
 
 function responseErrorMessage(responseBody, statusText, status) {
   if (responseBody && typeof responseBody === 'object') {

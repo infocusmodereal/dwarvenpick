@@ -6,16 +6,11 @@ import { finished } from 'node:stream/promises';
 import { parseArgs, parseDurationMs, parsePositiveInteger, UsageError } from './args.js';
 import { DwarvenpickClient } from './client.js';
 import { formatConnections, formatCsvRow, formatTable, normalizeColumns } from './format.js';
+import { authenticate, waitForQuery } from './query-session.js';
+
+export { authenticate, QueryInterruptedError, waitForQuery } from './query-session.js';
 
 const packageMetadata = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
-
-export class QueryInterruptedError extends Error {
-  constructor(message) {
-    super(message);
-    this.name = 'QueryInterruptedError';
-    this.exitCode = 130;
-  }
-}
 
 export async function main(argv = process.argv.slice(2), env = process.env, streams = process) {
   const parsed = parseArgs(argv);
@@ -31,6 +26,14 @@ export async function main(argv = process.argv.slice(2), env = process.env, stre
   }
 
   const config = resolveConfig(parsed.options, env);
+  if (parsed.command === 'mcp') {
+    if (Object.hasOwn(parsed.options, 'password')) {
+      throw new UsageError('Set DWARVENPICK_PASSWORD in the MCP process environment.');
+    }
+    const { startMcpServer } = await import('./mcp.js');
+    startMcpServer(config, packageMetadata.version);
+    return;
+  }
   const client = new DwarvenpickClient({ baseUrl: config.url });
 
   if (parsed.command === 'login') {
@@ -122,21 +125,6 @@ export function resolveConfig(options, env) {
   };
 }
 
-export async function authenticate(client, config) {
-  if (!config.username) {
-    throw new UsageError('A username is required. Use --username or DWARVENPICK_USERNAME.');
-  }
-  if (!config.password) {
-    throw new UsageError('A password is required. Use --password or DWARVENPICK_PASSWORD.');
-  }
-  const authMode = await client.resolveAuthMode(config.auth);
-  return client.login({
-    authMode,
-    username: config.username,
-    password: config.password,
-  });
-}
-
 export async function resolveSql(options, positional) {
   if (options.sql) {
     return options.sql;
@@ -148,53 +136,6 @@ export async function resolveSql(options, positional) {
     return positional.join(' ');
   }
   throw new UsageError('SQL is required. Use --sql, --file, or pass SQL as an argument.');
-}
-
-export async function waitForQuery(client, executionId, config, streams = process, signalTarget = process) {
-  const deadline = Date.now() + config.timeoutMs;
-  let interrupted = false;
-  const onInterrupt = () => {
-    interrupted = true;
-  };
-
-  signalTarget.once?.('SIGINT', onInterrupt);
-
-  try {
-    while (Date.now() <= deadline) {
-      if (interrupted) {
-        await requestBackendCancel(client, executionId, config, streams, 'interrupt');
-        throw new QueryInterruptedError(`Interrupted while waiting for query ${executionId}; backend cancellation requested.`);
-      }
-
-      const status = await client.queryStatus(executionId);
-      if (!['QUEUED', 'RUNNING'].includes(status.status)) {
-        return status;
-      }
-      if (!config.quiet) {
-        streams.stderr.write(`Query ${executionId} is ${status.status.toLowerCase()}...\n`);
-      }
-      await sleep(config.pollIntervalMs);
-    }
-
-    await requestBackendCancel(client, executionId, config, streams, 'timeout');
-    throw new Error(`Timed out waiting for query ${executionId} after ${config.timeoutMs}ms; backend cancellation requested.`);
-  } finally {
-    signalTarget.off?.('SIGINT', onInterrupt);
-  }
-}
-
-async function requestBackendCancel(client, executionId, config, streams, reason) {
-  try {
-    await client.cancelQuery(executionId);
-    if (!config.quiet) {
-      streams.stderr.write(`Requested backend cancellation for query ${executionId} after ${reason}.\n`);
-    }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (!config.quiet) {
-      streams.stderr.write(`Failed to request backend cancellation for query ${executionId}: ${message}\n`);
-    }
-  }
 }
 
 export async function streamResults(client, executionId, options = {}, streams = process) {
@@ -310,6 +251,7 @@ Usage:
   dwarvenpick connections [options]
   dwarvenpick query --connection <id> --sql <sql> [options]
   dwarvenpick run --connection <id> --file query.sql [options]
+  dwarvenpick mcp [--url <url>]  Start a local MCP stdio server using environment credentials.
 
 Auth options:
   --url <url>                 Base URL. Default: DWARVENPICK_URL or http://localhost:3000
@@ -423,10 +365,4 @@ async function writeToSink(sink, content) {
       sink.once('error', onError);
     });
   }
-}
-
-function sleep(milliseconds) {
-  return new Promise((resolve) => {
-    setTimeout(resolve, milliseconds);
-  });
 }

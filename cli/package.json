@@ -1,6 +1,6 @@
 {
   "name": "@dwarvenpick/cli",
-  "version": "0.52.0",
+  "version": "0.53.0",
   "description": "Command line client for running dwarvenpick queries.",
   "type": "module",
   "bin": {
@@ -22,5 +22,12 @@
     "sql",
     "cli"
   ],
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0"
+  }
 }

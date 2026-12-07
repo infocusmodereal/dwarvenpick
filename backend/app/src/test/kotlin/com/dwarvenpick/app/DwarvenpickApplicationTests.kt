@@ -646,6 +646,62 @@ class DwarvenpickApplicationTests {
     }
 
     @Test
+    fun `read only submission checks the effective profile and blocks scripts`() {
+        val admin = loginLocalUser("admin", "Admin1234!")
+        val analyst = loginLocalUser("analyst", "Analyst123!")
+        val endpoint = "/api/queries/read-only"
+
+        fun submit(
+            session: Array<Cookie>,
+            profile: String,
+            sql: String,
+        ) = mockMvc.perform(
+            post(endpoint)
+                .with(csrf())
+                .cookie(*session)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"datasourceId":"trino-warehouse","credentialProfile":"$profile","sql":"$sql"}"""),
+        )
+
+        submit(admin, "admin-ro", "SELECT 1").andExpect(status().isForbidden)
+        submit(analyst, "analyst-ro", "UPDATE a_table SET value = 1").andExpect(status().isForbidden)
+        submit(analyst, "analyst-ro", "SELECT 1; SELECT 2").andExpect(status().isBadRequest)
+        submit(analyst, "", "SELECT 1").andExpect(status().isBadRequest)
+    }
+
+    @Test
+    fun `read only submission caps the execution and uses existing result authorization`() {
+        val analyst = loginLocalUser("analyst", "Analyst123!")
+        val request =
+            """
+            {"datasourceId":"trino-warehouse","credentialProfile":"analyst-ro","sql":"SELECT generate_series(1,101)"}
+            """.trimIndent()
+        val submitted =
+            mockMvc
+                .perform(
+                    post("/api/queries/read-only")
+                        .with(csrf())
+                        .cookie(*analyst)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request),
+                ).andExpect(status().isOk)
+                .andReturn()
+        val executionId = jsonPathValue(submitted, "$.executionId")
+        assertThat(waitForExecutionTerminalStatus(analyst, executionId)).isEqualTo("SUCCEEDED")
+        mockMvc
+            .perform(get("/api/queries/$executionId").cookie(*analyst))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.maxRowsPerQuery").value(100))
+            .andExpect(jsonPath("$.maxRuntimeSeconds").value(30))
+            .andExpect(jsonPath("$.rowLimitReached").value(true))
+        mockMvc
+            .perform(get("/api/queries/$executionId/results").cookie(*analyst).queryParam("pageSize", "10"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.rows.length()").value(10))
+            .andExpect(jsonPath("$.nextPageToken").isString)
+    }
+
+    @Test
     fun `query status and paginated results endpoints work for successful execution`() {
         val analystSession = loginLocalUser("analyst", "Analyst123!")
         val submitResult =

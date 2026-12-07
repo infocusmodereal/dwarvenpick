@@ -27,6 +27,15 @@ npm run test
 npm run build
 ```
 
+CLI and MCP:
+
+```bash
+cd cli
+npm ci
+npm test
+npm pack --dry-run
+```
+
 ## Commit and branch conventions
 
 - Use Conventional Commits for commit messages (for example `feat: add version endpoint`).

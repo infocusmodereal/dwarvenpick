@@ -19,6 +19,7 @@
 - Explain and analyze query plans (engine-aware).
 - Results grid with pagination, current-page sorting, and governed full-result CSV export with a visible server row cap.
 - CLI package for authenticated terminal query execution via Local or LDAP auth.
+- [Local MCP server](docs/cli.md#connect-an-mcp-client) for connection discovery, schema inspection, and governed read-only queries.
 - Connection catalog and connection management UI.
 - Governance:
     - Groups and access rules (per-connection query/export/read-only controls) persisted in the application database.
