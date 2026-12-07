@@ -47,9 +47,9 @@ export class DwarvenpickClient {
     return this.request('/api/datasources');
   }
 
-  async inspectSchema(datasourceId, selection) {
-    const params = new URLSearchParams(selection);
-    return this.request(`/api/datasources/${encodeURIComponent(datasourceId)}/schema-browser?${params}`);
+  async inspectSchema(datasourceId, credentialProfile, selection) {
+    const params = new URLSearchParams({ ...selection, credentialProfile });
+    return this.request(`/api/datasources/${encodeURIComponent(datasourceId)}/schema-browser/profile?${params}`);
   }
 
   async submitQuery(request) {
@@ -65,6 +65,15 @@ export class DwarvenpickClient {
     return this.request('/api/queries/read-only', {
       method: 'POST',
       csrf: true,
+      body: request,
+    });
+  }
+
+  async submitSingleStatement(request, idempotencyKey) {
+    return this.request('/api/queries/single-statement', {
+      method: 'POST',
+      csrf: true,
+      idempotencyKey,
       body: request,
     });
   }
@@ -132,7 +141,7 @@ export class DwarvenpickClient {
     return this.csrfToken;
   }
 
-  async request(path, { method = 'GET', body, csrf = false } = {}) {
+  async request(path, { method = 'GET', body, csrf = false, idempotencyKey } = {}) {
     const headers = {
       Accept: 'application/json',
     };
@@ -144,6 +153,10 @@ export class DwarvenpickClient {
 
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json';
+    }
+
+    if (idempotencyKey) {
+      headers['Idempotency-Key'] = idempotencyKey;
     }
 
     if (csrf) {

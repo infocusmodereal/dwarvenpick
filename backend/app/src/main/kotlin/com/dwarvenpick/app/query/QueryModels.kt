@@ -12,6 +12,12 @@ enum class QueryExecutionStatus {
     CANCELED,
 }
 
+enum class QuerySubmissionMode {
+    STANDARD,
+    SINGLE_STATEMENT,
+    READ_ONLY_STATEMENT,
+}
+
 enum class ScriptTransactionMode {
     AUTOCOMMIT,
     TRANSACTION,

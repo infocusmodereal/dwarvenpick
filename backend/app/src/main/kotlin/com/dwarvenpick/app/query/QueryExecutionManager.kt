@@ -178,9 +178,9 @@ class QueryExecutionManager(
         policy: QueryAccessPolicy,
         idempotencyKey: String? = null,
         actorId: String? = null,
-        requireReadOnly: Boolean = false,
+        mode: QuerySubmissionMode = QuerySubmissionMode.STANDARD,
     ): QueryExecutionResponse {
-        if (requireReadOnly && !policy.readOnly) {
+        if (mode == QuerySubmissionMode.READ_ONLY_STATEMENT && !policy.readOnly) {
             throw QueryReadOnlyViolationException("The effective credential profile must be read-only.")
         }
         val normalizedSql = request.sql.trim()
@@ -194,8 +194,8 @@ class QueryExecutionManager(
         if (statementSegments.isEmpty()) {
             throw IllegalArgumentException("SQL is empty.")
         }
-        require(!requireReadOnly || (!request.scriptMode && statementSegments.size == 1)) {
-            "Only one statement is allowed for this read-only query."
+        require(mode == QuerySubmissionMode.STANDARD || (!request.scriptMode && statementSegments.size == 1)) {
+            "Only one statement is allowed for this query."
         }
 
         val hasWriteIntent = statementSegments.any { segment -> !SqlSafety.isReadOnlySql(segment.sql, policy.engine) }
@@ -225,7 +225,7 @@ class QueryExecutionManager(
             justification = justification,
         )
         val queryHash = sha256Hex(normalizedSql)
-        val executionId = QuerySubmissionIdentity.executionId(idempotencyKey, actorId)
+        val executionId = QuerySubmissionIdentity.executionId(idempotencyKey, actorId, mode)
 
         val effectiveLimits = queryExecutionLimitPolicy.resolve(policy)
         val maxRows = effectiveLimits.maxRowsPerQuery

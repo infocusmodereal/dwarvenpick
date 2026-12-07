@@ -88,16 +88,22 @@ executable, set `command` to the installed executable's absolute path.
 
 | Tool | Use |
 | --- | --- |
-| `list_connections` | Lists available connections, effective read-only profiles and their export permission. |
-| `inspect_schema` | Lists schemas for a connection, tables for a schema, or columns for a specific table. A separate search scope finds matching objects. |
+| `list_connections` | Lists available connections and their authorized credential profiles, with permissions, limits and justification rules. |
+| `inspect_schema` | Lists schemas, tables or columns visible to an explicit credential profile. A separate search scope finds matching objects. |
 | `run_read_only_query` | Runs one statement with an explicit read-only profile and returns the first page, execution ID and next-page token. |
+| `run_query` | Runs one statement with an explicit authorized profile, including writes when permitted. Returns the first page and execution ID. |
 | `get_query_results` | Reads another JSON page using the execution ID and next-page token. Set `pageSize` to request up to 1,000 rows. |
 | `export_query_results` | Exports the query's stored results to a new local CSV file using the backend's export endpoint. |
 
-Read-only query execution requires Dwarvenpick v0.53.0 or later. From `list_connections`, select a connection and
-profile. Then call `run_read_only_query` with those IDs and SQL such as `SELECT 1 AS value`. Dwarvenpick applies
-the effective credential profile's execution limits and the same authorization and audit rules as the CLI.
-If a profile requires justification, set `DWARVENPICK_JUSTIFICATION` before launching the server.
+The profile-aware MCP tools require Dwarvenpick v0.53.0 or later. Choose a connection and profile from
+`list_connections`. Pass the profile as `credentialProfile` to inspect schemas or run SQL. Use
+`run_read_only_query` for a read-only profile and `run_query` for a write-capable profile. Dwarvenpick applies
+the same profile limits, authorization and audit rules as the CLI. When required, pass a change ticket or
+reason in `justification`. `DWARVENPICK_JUSTIFICATION` supplies the default.
+
+For `run_query`, an optional UUID `requestId` identifies a single submission for the signed-in account.
+The tool generates one if omitted and reports it when submission cannot be confirmed. Check Query History
+before retrying a write. To recover the same submission, use the original request ID and arguments.
 
 The first page defaults to 25 rows and accepts up to 100. Use `get_query_results` with its `executionId` and
 `nextPageToken` as `pageToken` until the next token is null. `rowLimitReached` indicates whether the backend hit

@@ -28,6 +28,7 @@ import com.dwarvenpick.app.query.QueryReadOnlyViolationException
 import com.dwarvenpick.app.query.QueryResultsExpiredException
 import com.dwarvenpick.app.query.QueryResultsNotReadyException
 import com.dwarvenpick.app.query.QueryResultsRequest
+import com.dwarvenpick.app.query.QuerySubmissionMode
 import com.dwarvenpick.app.query.QueryValidationRequest
 import com.dwarvenpick.app.query.QueryValidationService
 import io.micrometer.core.instrument.MeterRegistry
@@ -69,20 +70,27 @@ class QueryController(
         @Valid @RequestBody request: QueryExecutionRequest,
         authentication: Authentication,
         httpServletRequest: HttpServletRequest,
-    ): ResponseEntity<Any> = submitQuery(request, authentication, httpServletRequest, requireReadOnly = false)
+    ): ResponseEntity<Any> = submitQuery(request, authentication, httpServletRequest, QuerySubmissionMode.STANDARD)
 
     @PostMapping("/read-only")
     fun executeReadOnlyQuery(
         @Valid @RequestBody request: QueryExecutionRequest,
         authentication: Authentication,
         httpServletRequest: HttpServletRequest,
-    ): ResponseEntity<Any> = submitQuery(request, authentication, httpServletRequest, requireReadOnly = true)
+    ): ResponseEntity<Any> = submitQuery(request, authentication, httpServletRequest, QuerySubmissionMode.READ_ONLY_STATEMENT)
+
+    @PostMapping("/single-statement")
+    fun executeSingleStatement(
+        @Valid @RequestBody request: QueryExecutionRequest,
+        authentication: Authentication,
+        httpServletRequest: HttpServletRequest,
+    ): ResponseEntity<Any> = submitQuery(request, authentication, httpServletRequest, QuerySubmissionMode.SINGLE_STATEMENT)
 
     private fun submitQuery(
         request: QueryExecutionRequest,
         authentication: Authentication,
         httpServletRequest: HttpServletRequest,
-        requireReadOnly: Boolean,
+        mode: QuerySubmissionMode,
     ): ResponseEntity<Any> {
         val principal = authenticatedPrincipalResolver.resolve(authentication)
         val datasourceId = request.datasourceId.trim()
@@ -92,10 +100,11 @@ class QueryController(
                 .body(ErrorResponse("Connection '$datasourceId' is paused by an administrator."))
         }
         // Read-only submissions cannot replay executions created through the unrestricted route.
-        val idempotencyKey = httpServletRequest.getHeader("Idempotency-Key").takeUnless { requireReadOnly }
+        val idempotencyKey =
+            httpServletRequest.getHeader("Idempotency-Key").takeUnless { mode == QuerySubmissionMode.READ_ONLY_STATEMENT }
         return try {
-            require(!requireReadOnly || !request.credentialProfile.isNullOrBlank()) {
-                "An explicit read-only credential profile is required."
+            require(mode == QuerySubmissionMode.STANDARD || !request.credentialProfile.isNullOrBlank()) {
+                "An explicit credential profile is required."
             }
             val accessPolicy =
                 rbacService.resolveQueryAccessPolicy(
@@ -111,7 +120,7 @@ class QueryController(
                     policy = accessPolicy,
                     idempotencyKey = idempotencyKey,
                     actorId = principal.userId,
-                    requireReadOnly = requireReadOnly,
+                    mode = mode,
                 )
             ResponseEntity.ok(response)
         } catch (ex: QueryAccessDeniedException) {

@@ -81,6 +81,32 @@ class DatasourceController(
         @RequestParam(defaultValue = "false") schemasOnly: Boolean,
         @RequestParam(required = false) search: String?,
         authentication: Authentication,
+    ): ResponseEntity<Any> =
+        fetchSchemaBrowser(datasourceId, authentication, refresh) {
+            schemaSelection(includeColumns, schema, table, schemasOnly, search)
+        }
+
+    @GetMapping("/{datasourceId}/schema-browser/profile")
+    fun schemaBrowserForProfile(
+        @PathVariable datasourceId: String,
+        @RequestParam credentialProfile: String,
+        @RequestParam(defaultValue = "true") includeColumns: Boolean,
+        @RequestParam(required = false) schema: String?,
+        @RequestParam(required = false) table: String?,
+        @RequestParam(defaultValue = "false") schemasOnly: Boolean,
+        @RequestParam(required = false) search: String?,
+        authentication: Authentication,
+    ): ResponseEntity<Any> =
+        fetchSchemaBrowser(datasourceId, authentication, refresh = false, requestedProfile = credentialProfile) {
+            schemaSelection(includeColumns, schema, table, schemasOnly, search)
+        }
+
+    private fun fetchSchemaBrowser(
+        datasourceId: String,
+        authentication: Authentication,
+        refresh: Boolean,
+        requestedProfile: String? = null,
+        selection: () -> SchemaBrowserSelection,
     ): ResponseEntity<Any> {
         val principal = authenticatedPrincipalResolver.resolve(authentication)
         return try {
@@ -88,13 +114,21 @@ class DatasourceController(
                 throw QueryAccessDeniedException("Datasource access denied for schema browser.")
             }
 
-            val policy = rbacService.resolveQueryAccessPolicy(principal, datasourceId)
+            require(requestedProfile == null || requestedProfile.isNotBlank()) {
+                "An explicit credential profile is required."
+            }
+            val policy =
+                if (requestedProfile == null) {
+                    rbacService.resolveQueryAccessPolicy(principal, datasourceId)
+                } else {
+                    rbacService.resolveQueryAccessPolicy(principal, datasourceId, requestedProfile)
+                }
             val response =
                 schemaBrowserService.fetchSchema(
                     datasourceId = datasourceId,
                     credentialProfile = policy.credentialProfile,
                     refresh = refresh,
-                    selection = schemaSelection(includeColumns, schema, table, schemasOnly, search),
+                    selection = selection(),
                 )
             ResponseEntity.ok(response)
         } catch (ex: DatasourceNotFoundException) {

@@ -12,13 +12,20 @@ internal object QuerySubmissionIdentity {
     fun executionId(
         key: String?,
         actorId: String?,
+        mode: QuerySubmissionMode,
     ): String {
         if (key == null) return UUID.randomUUID().toString()
         require(key.length in 1..128 && key.all { it in '!'..'~' }) {
             "Idempotency-Key must contain 1 to 128 visible ASCII characters."
         }
         requireNotNull(actorId) { "Idempotency-Key requires a persistent user identity." }
-        val fingerprint = sha256Hex("query-idempotency:$actorId:$key")
+        val namespace =
+            when (mode) {
+                QuerySubmissionMode.STANDARD -> "query-idempotency"
+                QuerySubmissionMode.SINGLE_STATEMENT -> "single-statement-idempotency"
+                QuerySubmissionMode.READ_ONLY_STATEMENT -> error("Read-only submissions do not support Idempotency-Key.")
+            }
+        val fingerprint = sha256Hex("$namespace:$actorId:$key")
         return UUID(
             fingerprint.take(16).toULong(16).toLong(),
             fingerprint.substring(16, 32).toULong(16).toLong(),

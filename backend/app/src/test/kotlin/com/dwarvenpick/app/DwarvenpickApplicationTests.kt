@@ -51,6 +51,7 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.request
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.io.ByteArrayOutputStream
 import java.time.Instant
+import java.util.UUID
 
 @SpringBootTest(
     properties = [
@@ -667,6 +668,43 @@ class DwarvenpickApplicationTests {
         submit(analyst, "analyst-ro", "UPDATE a_table SET value = 1").andExpect(status().isForbidden)
         submit(analyst, "analyst-ro", "SELECT 1; SELECT 2").andExpect(status().isBadRequest)
         submit(analyst, "", "SELECT 1").andExpect(status().isBadRequest)
+    }
+
+    @Test
+    fun `single statement route enforces profile access and scopes replay to its own submissions`() {
+        val admin = loginLocalUser("admin", "Admin1234!")
+        val analyst = loginLocalUser("analyst", "Analyst123!")
+        val endpoint = "/api/queries/single-statement"
+        val key = UUID.randomUUID().toString()
+
+        fun submit(
+            session: Array<Cookie>,
+            profile: String,
+            sql: String,
+            route: String = endpoint,
+        ) = mockMvc.perform(
+            post(route)
+                .with(csrf())
+                .cookie(*session)
+                .header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """{"datasourceId":"trino-warehouse","credentialProfile":"$profile","sql":"$sql","justification":"TEST-42"}""",
+                ),
+        )
+
+        val sql = "UPDATE test_table SET value = 1"
+        submit(admin, "", sql).andExpect(status().isBadRequest)
+        submit(analyst, "admin-ro", sql).andExpect(status().isForbidden)
+        submit(analyst, "analyst-ro", sql).andExpect(status().isForbidden)
+        submit(admin, "admin-ro", "$sql; $sql").andExpect(status().isBadRequest)
+
+        val standard = submit(admin, "admin-ro", sql, "/api/queries").andExpect(status().isOk).andReturn()
+        val single = submit(admin, "admin-ro", sql).andExpect(status().isOk).andReturn()
+        val executionId = jsonPathValue(single, "$.executionId")
+        assertThat(executionId).isNotEqualTo(jsonPathValue(standard, "$.executionId"))
+        submit(admin, "admin-ro", sql).andExpect(status().isOk).andExpect(jsonPath("$.executionId").value(executionId))
+        submit(admin, "admin-ro", "UPDATE test_table SET value = 2").andExpect(status().isConflict)
     }
 
     @Test

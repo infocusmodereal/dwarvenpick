@@ -16,19 +16,22 @@ test('MCP stdio submits a read-only query, pages results, and exports CSV', { ti
   try {
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((tool) => tool.name).sort(), [
-      'export_query_results', 'get_query_results', 'inspect_schema', 'list_connections', 'run_read_only_query',
+      'export_query_results', 'get_query_results', 'inspect_schema', 'list_connections', 'run_query', 'run_read_only_query',
     ]);
     assert.deepEqual(requests, []);
 
     const { structuredContent: connections } = await client.callTool({ name: 'list_connections', arguments: {} });
-    assert.deepEqual(connections.connections[0].readOnlyProfiles, [
-      { credentialProfile: 'reader', justificationMode: 'NONE', canExport: true },
+    assert.deepEqual(connections.connections[0].credentialProfilePolicies, [
+      { credentialProfile: 'reader', readOnly: true, justificationMode: 'NONE', canExport: true },
+      { credentialProfile: 'writer', readOnly: false, justificationMode: 'PROFILE_REQUIRED', maxRuntimeSeconds: 90 },
     ]);
     const { structuredContent: schema } = await client.callTool({
       name: 'inspect_schema',
-      arguments: { connection: 'analytics', schema: 'public', table: 'orders' },
+      arguments: { connection: 'analytics', credentialProfile: 'writer', schema: 'public', table: 'orders' },
     });
     assert.equal(schema.schemas[0].tables[0].columns[0].name, 'id');
+    const inspection = requests.find(({ path }) => path === '/api/datasources/analytics/schema-browser/profile');
+    assert.equal(new URLSearchParams(inspection.query).get('credentialProfile'), 'writer');
 
     const result = await client.callTool({
       name: 'run_read_only_query',
@@ -126,7 +129,10 @@ test('MCP sanitizes denial responses and bounds tool output', { timeout: 15_000 
       requests.filter(({ path }) => path.startsWith('/api/queries')).map(({ path }) => path),
       ['/api/queries/read-only'],
     );
-    const oversized = await client.callTool({ name: 'inspect_schema', arguments: { connection: 'analytics' } });
+    const oversized = await client.callTool({
+      name: 'inspect_schema',
+      arguments: { connection: 'analytics', credentialProfile: 'reader' },
+    });
     assert.equal(oversized.isError, true);
     assert.match(oversized.content[0].text, /MCP response limit/);
     assert.ok(JSON.stringify(oversized).length < 500);
@@ -135,7 +141,60 @@ test('MCP sanitizes denial responses and bounds tool output', { timeout: 15_000 
   }
 });
 
-async function connectFixture({ deny = false, denyExport = false, wideSchema = false, modern = false } = {}) {
+const writeArguments = {
+  connection: 'analytics',
+  credentialProfile: 'writer',
+  sql: 'UPDATE orders SET value = 1 WHERE id = 42',
+  justification: 'TEST-42',
+  requestId: '7797cdd0-752c-4e1b-85db-372f82bea5f2',
+};
+
+test('MCP sends authorized writes through the explicit single-statement route', { timeout: 15_000 }, async () => {
+  const { client, requests, close } = await connectFixture();
+  try {
+    const { tools } = await client.listTools();
+    const write = tools.find(({ name }) => name === 'run_query');
+    assert.equal(write.annotations.readOnlyHint, false);
+    assert.equal(write.annotations.destructiveHint, true);
+    const result = await client.callTool({ name: 'run_query', arguments: writeArguments });
+    assert.equal(result.isError, undefined, JSON.stringify(result.content));
+    assert.equal(result.structuredContent.status, 'SUCCEEDED');
+    assert.equal(result.structuredContent.requestId, writeArguments.requestId);
+    const submission = requests.find(({ method, path }) => method === 'POST' && path.startsWith('/api/queries'));
+    assert.equal(submission.path, '/api/queries/single-statement');
+    assert.equal(submission.idempotencyKey, writeArguments.requestId);
+    assert.equal(submission.csrf, 'test-token');
+    assert.deepEqual(submission.body, {
+      datasourceId: 'analytics',
+      credentialProfile: 'writer',
+      sql: writeArguments.sql,
+      justification: 'TEST-42',
+    });
+  } finally {
+    await close();
+  }
+});
+
+test('MCP reports an interrupted write submission without resubmitting', { timeout: 15_000 }, async () => {
+  const { client, requests, close } = await connectFixture({ writeUnavailable: true });
+  try {
+    const result = await client.callTool({ name: 'run_query', arguments: writeArguments });
+    assert.equal(result.isError, true);
+    assert.ok(result.content[0].text.includes(writeArguments.requestId));
+    assert.match(result.content[0].text, /could not confirm submission/);
+    assert.equal(requests.filter(({ path }) => path === '/api/queries/single-statement').length, 1);
+  } finally {
+    await close();
+  }
+});
+
+async function connectFixture({
+  deny = false,
+  denyExport = false,
+  wideSchema = false,
+  modern = false,
+  writeUnavailable = false,
+} = {}) {
   const exportDirectory = await mkdtemp(join(tmpdir(), 'dwarvenpick-mcp-test-'));
   const requests = [];
   let statusChecks = 0;
@@ -152,6 +211,7 @@ async function connectFixture({ deny = false, denyExport = false, wideSchema = f
       body: body ? JSON.parse(body) : undefined,
       cookie: req.headers.cookie,
       csrf: req.headers['x-test-csrf'],
+      idempotencyKey: req.headers['idempotency-key'],
     });
     res.setHeader('content-type', 'application/json');
     let response;
@@ -170,11 +230,11 @@ async function connectFixture({ deny = false, denyExport = false, wideSchema = f
           engine: 'POSTGRESQL',
           credentialProfilePolicies: [
             { credentialProfile: 'reader', readOnly: true, justificationMode: 'NONE', canExport: true },
-            { credentialProfile: 'writer', readOnly: false, justificationMode: 'PROFILE_REQUIRED' },
+            { credentialProfile: 'writer', readOnly: false, justificationMode: 'PROFILE_REQUIRED', maxRuntimeSeconds: 90 },
           ],
         }];
         break;
-      case '/api/datasources/analytics/schema-browser':
+      case '/api/datasources/analytics/schema-browser/profile':
         response = { schemas: [{
           schema: wideSchema ? 'x'.repeat(70_000) : 'public',
           tables: [{ table: 'orders', columns: [{ name: 'id' }] }],
@@ -183,6 +243,10 @@ async function connectFixture({ deny = false, denyExport = false, wideSchema = f
       case '/api/queries/read-only':
         res.statusCode = deny ? 403 : 200;
         response = deny ? { error: 'private database detail' } : { executionId: 'execution-1' };
+        break;
+      case '/api/queries/single-statement':
+        res.statusCode = writeUnavailable ? 503 : 200;
+        response = writeUnavailable ? { error: 'Unavailable' } : { executionId: 'execution-1' };
         break;
       case '/api/queries/execution-1':
         statusChecks += 1;

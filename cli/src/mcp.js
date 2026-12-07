@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -17,7 +18,16 @@ const maxTrackedExecutions = 128;
 const readOnlyAnnotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: true };
 const connectionId = z.string().min(1).max(256).regex(/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/);
 const objectName = z.string().min(1).max(512);
-const executionIdInput = z.string().min(1).max(128).describe('Execution ID returned by run_read_only_query.');
+const credentialProfileInput = z.string().trim().min(1).max(256).describe('Profile name from list_connections.');
+const executionIdInput = z.string().min(1).max(128).describe('Execution ID returned by run_read_only_query or run_query.');
+const queryInput = z.strictObject({
+  connection: connectionId,
+  credentialProfile: credentialProfileInput,
+  sql: z.string().trim().min(1).max(32_768),
+  defaultSchema: objectName.optional(),
+  justification: z.string().trim().min(1).optional().describe('Change ticket or reason required by the selected profile.'),
+  limit: z.number().int().min(1).max(100).default(25),
+});
 
 export function startMcpServer(config, version) {
   if (!config.username || !config.password) {
@@ -45,7 +55,8 @@ function createServer(config, version) {
           signal.throwIfAborted();
           return result(await callback(client, input, signal));
         } catch (error) {
-          if (authenticatedClient === clientPromise && error instanceof HttpError && error.status === 401) {
+          const requestError = error instanceof McpToolError && error.cause ? error.cause : error;
+          if (authenticatedClient === clientPromise && requestError instanceof HttpError && requestError.status === 401) {
             authenticatedClient = undefined;
           }
           return toolError(error, signal);
@@ -56,32 +67,31 @@ function createServer(config, version) {
 
   register(
     'list_connections',
-    'List the connections available to the signed-in Dwarvenpick account and their eligible read-only query profiles.',
+    'List the connections available to the signed-in Dwarvenpick account and their authorized credential profiles, including permissions, justification rules and limits.',
     z.strictObject({}),
     async (client) => ({
       connections: (await client.listConnections()).map(({ id, name, engine, credentialProfilePolicies }) => ({
         id,
         name,
         engine,
-        readOnlyProfiles: (credentialProfilePolicies ?? [])
-          .filter(({ readOnly }) => readOnly === true)
-          .map(({ credentialProfile, justificationMode, canExport }) => ({ credentialProfile, justificationMode, canExport })),
+        credentialProfilePolicies: credentialProfilePolicies ?? [],
       })),
     }),
   );
 
   register(
     'inspect_schema',
-    'Browse schemas, tables or columns visible in Dwarvenpick. Omit schema and table to list schemas.',
+    'Browse schemas, tables or columns visible to the selected credential profile. Omit schema and table to list schemas.',
     z.strictObject({
       connection: connectionId,
+      credentialProfile: credentialProfileInput,
       schema: objectName.optional(),
       table: objectName.optional(),
       search: z.string().trim().min(1).max(128).optional(),
     }).refine(({ schema, table, search }) => (!table || schema) && (!search || (!schema && !table)), {
       message: 'A table requires a schema. Use search as a separate scope.',
     }),
-    (client, { connection, schema, table, search }) => client.inspectSchema(connection, {
+    (client, { connection, credentialProfile, schema, table, search }) => client.inspectSchema(connection, credentialProfile, {
       includeColumns: String(Boolean(table)),
       ...(search ? { search } : schema ? { schema, ...(table ? { table } : {}) } : { schemasOnly: 'true' }),
     }),
@@ -90,36 +100,18 @@ function createServer(config, version) {
   register(
     'run_read_only_query',
     'Run one SQL statement with a read-only profile from list_connections. Execution follows the profile limits. Returns a preview, execution ID and next-page token.',
-    z.strictObject({
-      connection: connectionId,
-      credentialProfile: z.string().trim().min(1).max(256),
-      sql: z.string().trim().min(1).max(32_768),
-      defaultSchema: objectName.optional(),
-      limit: z.number().int().min(1).max(100).default(25),
+    queryInput,
+    (client, input, signal) => runQuery(client, input, signal),
+  );
+
+  register(
+    'run_query',
+    'Run one SQL statement with an explicit authorized profile from list_connections. A write-capable profile can modify the database. Supply any required justification.',
+    queryInput.extend({
+      requestId: z.uuid().optional().describe('Reuse the same UUID only to recover the original execution after an interrupted request.'),
     }),
-    async (client, { connection, credentialProfile, sql, defaultSchema, limit }, signal) => {
-      const { executionId } = await client.submitReadOnlyQuery({
-        datasourceId: connection,
-        credentialProfile,
-        sql,
-        defaultSchema,
-        justification: config.justification,
-      });
-      const status = await waitForQuery(client, executionId, {
-        quiet: true,
-        pollIntervalMs: 500,
-        signal,
-      });
-      if (status.status !== 'SUCCEEDED') {
-        throw new McpToolError(`Query finished with status ${status.status}. See execution ${executionId} in Dwarvenpick Query History.`);
-      }
-      signal.throwIfAborted();
-      executions.set(executionId, { rowCount: status.rowCount, maxExportRows: status.maxExportRows });
-      if (executions.size > maxTrackedExecutions) {
-        executions.delete(executions.keys().next().value);
-      }
-      return readPage(client, executionId, { pageSize: limit });
-    },
+    (client, { requestId = randomUUID(), ...input }, signal) => runQuery(client, input, signal, requestId),
+    { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
   );
 
   register(
@@ -162,10 +154,58 @@ function createServer(config, version) {
     { destructiveHint: false, idempotentHint: false, openWorldHint: true },
   );
 
+  async function runQuery(client, { connection, credentialProfile, sql, defaultSchema, justification, limit }, signal, requestId) {
+    const request = {
+      datasourceId: connection,
+      credentialProfile,
+      sql,
+      defaultSchema,
+      justification: justification ?? config.justification,
+    };
+    const { executionId } = requestId
+      ? await submitSingleStatement(client, request, requestId)
+      : await client.submitReadOnlyQuery(request);
+
+    let status;
+    try {
+      status = await waitForQuery(client, executionId, {
+        quiet: true,
+        pollIntervalMs: 500,
+        signal,
+      });
+    } catch (error) {
+      if (!requestId) throw error;
+      throw new McpToolError(
+        `Dwarvenpick accepted execution ${executionId}. Check Query History to confirm its outcome before starting another execution.`,
+        { cause: error },
+      );
+    }
+
+    if (status.status !== 'SUCCEEDED') {
+      const uncertainty = status.writeOutcomeUncertain ? ' The write outcome is uncertain. Verify the database state before retrying.' : '';
+      throw new McpToolError(`Query finished with status ${status.status}. See execution ${executionId} in Dwarvenpick Query History.${uncertainty}`);
+    }
+    signal.throwIfAborted();
+    executions.set(executionId, { rowCount: status.rowCount, maxExportRows: status.maxExportRows });
+    if (executions.size > maxTrackedExecutions) {
+      executions.delete(executions.keys().next().value);
+    }
+    try {
+      const page = await readPage(client, executionId, { pageSize: limit });
+      return requestId ? { ...page, status: status.status, requestId } : page;
+    } catch (error) {
+      if (!requestId || error instanceof McpToolError) throw error;
+      throw new McpToolError(
+        `Execution ${executionId} succeeded. Its results page is unavailable. Check Query History or use get_query_results with this execution ID.`,
+        { cause: error },
+      );
+    }
+  }
+
   function sessionExecution(executionId) {
     const execution = executions.get(executionId);
     if (!execution) {
-      throw new McpToolError('Use a recent execution ID returned by run_read_only_query in this MCP session.');
+      throw new McpToolError('Use a recent execution ID returned by run_read_only_query or run_query in this MCP session.');
     }
     return execution;
   }
@@ -215,6 +255,25 @@ function createServer(config, version) {
 
 class McpToolError extends Error {}
 
+async function submitSingleStatement(client, request, requestId) {
+  try {
+    return await client.submitSingleStatement(request, requestId);
+  } catch (error) {
+    if (error instanceof HttpError) {
+      if (error.status === 409) {
+        throw new McpToolError(
+          `Request ${requestId} is already bound to an execution. Check Query History before starting another execution.`,
+        );
+      }
+      if (error.status < 500 && ![408, 499].includes(error.status)) throw error;
+    }
+    throw new McpToolError(
+      `Dwarvenpick could not confirm submission of request ${requestId}. Check Query History. To recover the same execution, reuse this requestId and the original arguments.`,
+      { cause: error },
+    );
+  }
+}
+
 function pageTooLarge(executionId) {
   return new McpToolError(`Results for ${executionId} exceed the MCP response limit. Use get_query_results with a smaller pageSize or request a CSV export.`);
 }
@@ -232,20 +291,20 @@ function result(data) {
 
 function toolError(error, signal) {
   let text = 'Dwarvenpick could not complete the request. Check the configured URL and application availability.';
-  if (signal.aborted || error instanceof QueryInterruptedError) {
-    text = 'The request was canceled.';
-  } else if (error instanceof McpToolError || error instanceof UsageError) {
+  if (error instanceof McpToolError || error instanceof UsageError) {
     text = error.message;
+  } else if (signal.aborted || error instanceof QueryInterruptedError) {
+    text = 'The request was canceled.';
   } else if (error instanceof ResponseTooLargeError) {
     text = 'The result exceeds the MCP response limit. Narrow the metadata scope or select fewer rows and columns.';
   } else if (error instanceof HttpError) {
     text = {
       400: 'Dwarvenpick rejected the request. Check the arguments and any profile justification requirements.',
       401: 'Dwarvenpick authentication failed or expired. Check the configured credentials.',
-      403: 'Dwarvenpick denied the request. Check connection access and the effective read-only profile.',
-      404: 'The connection or endpoint was not found. Read-only query execution requires Dwarvenpick v0.53.0 or later.',
+      403: 'Dwarvenpick denied the request. Check connection access and the selected credential profile.',
+      404: 'The connection or endpoint was not found. Profile-aware MCP tools require Dwarvenpick v0.53.0 or later.',
       409: 'The query results are unavailable. Check the execution in Dwarvenpick Query History.',
-      410: 'The stored query results expired. Run the query again.',
+      410: 'The stored query results expired. Check the execution in Dwarvenpick Query History.',
       423: 'The connection is paused in Dwarvenpick.',
       429: 'Dwarvenpick query concurrency limit reached. Wait for running queries to complete.',
     }[error.status] ?? `Dwarvenpick returned HTTP ${error.status}.`;
