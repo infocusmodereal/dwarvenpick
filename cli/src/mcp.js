@@ -21,8 +21,14 @@ const maxWaitMs = 20_000;
 const readOnlyAnnotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: true };
 const connectionId = z.string().min(1).max(256).regex(/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/);
 const objectName = z.string().min(1).max(512);
-const credentialProfileInput = z.string().trim().min(1).max(256).describe('Profile name from list_connections.');
-const executionIdInput = z.string().min(1).max(128).describe('Execution ID returned by run_read_only_query or run_query.');
+const credentialProfileInput = z.string().trim().min(1).max(512).describe('Profile name from list_connections.');
+const executionIdInput = z.string().trim().min(1).max(128).describe('Execution ID returned by run_read_only_query or run_query.');
+const queryStatusState = z.enum(['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'CANCELED']);
+const submissionResponse = z.object({
+  executionId: executionIdInput,
+  status: queryStatusState,
+  writeOutcomeUncertain: z.boolean().optional(),
+});
 const queryInput = z.strictObject({
   connection: connectionId,
   credentialProfile: credentialProfileInput,
@@ -70,16 +76,25 @@ function createServer(config, version) {
 
   register(
     'list_connections',
-    'List the connections available to the signed-in Dwarvenpick account and their authorized credential profiles, including permissions, justification rules and limits.',
-    z.strictObject({}),
-    async (client) => ({
-      connections: (await client.listConnections()).map(({ id, name, engine, credentialProfilePolicies }) => ({
-        id,
-        name,
-        engine,
-        credentialProfilePolicies: credentialProfilePolicies ?? [],
-      })),
+    'List a page of authorized connections and credential profiles with permissions, justification rules and limits. Pass nextCursor back as cursor to continue.',
+    z.strictObject({
+      connection: connectionId.optional(),
+      cursor: z.strictObject({
+        datasourceId: connectionId,
+        credentialProfile: credentialProfileInput.nullable().optional(),
+      }).optional(),
     }),
+    async (client, input) => {
+      const { entries, nextCursor } = await client.listConnectionProfiles(input);
+      const connections = new Map();
+      for (const { id, name, engine, policy } of entries) {
+        if (!connections.has(id)) {
+          connections.set(id, { id, name, engine, credentialProfilePolicies: [] });
+        }
+        if (policy) connections.get(id).credentialProfilePolicies.push(policy);
+      }
+      return { connections: [...connections.values()], nextCursor: nextCursor ?? null };
+    },
   );
 
   register(
@@ -138,8 +153,8 @@ function createServer(config, version) {
     z.strictObject({ executionId: executionIdInput }),
     async (client, { executionId }) => {
       sessionExecution(executionId);
-      const { status } = await client.cancelQuery(executionId);
-      return { executionId, status };
+      const response = await client.cancelQuery(executionId);
+      return { executionId, status: queryStatusState.parse(response?.status) };
     },
     { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
   );
@@ -164,7 +179,7 @@ function createServer(config, version) {
       spreadsheet: z.boolean().default(false).describe('Protect formula-like values when opening the CSV in a spreadsheet.'),
     }),
     async (client, { executionId, headers, spreadsheet }, signal) => {
-      const { rowCount, maxExportRows } = await successfulExecution(client, executionId, signal);
+      const { rowCount, maxExportRows, rowLimitReached } = await successfulExecution(client, executionId, signal);
       const base = resolve(config.mcpExportDirectory || tmpdir());
       await mkdir(base, { recursive: true, mode: 0o700 });
       const directory = await mkdtemp(join(base, 'dwarvenpick-mcp-'));
@@ -172,7 +187,7 @@ function createServer(config, version) {
       try {
         await streamCsvExport(client, executionId, { headers, spreadsheet, outputPath, signal });
         signal.throwIfAborted();
-        return { executionId, format: 'csv', rowCount, path: outputPath, uri: pathToFileURL(outputPath).href };
+        return { executionId, format: 'csv', rowCount, rowLimitReached, path: outputPath, uri: pathToFileURL(outputPath).href };
       } catch (error) {
         await rm(directory, { recursive: true, force: true });
         if (error instanceof HttpError && error.status === 400 && maxExportRows > 0 && rowCount > maxExportRows) {
@@ -207,12 +222,13 @@ function createServer(config, version) {
     const status = await client.queryStatus(executionId, { signal: requestSignal });
     const snapshot = {
       executionId,
-      status: status.status,
+      status: queryStatusState.parse(status?.status),
       credentialProfile: status.credentialProfile,
       submittedAt: status.submittedAt,
       startedAt: status.startedAt,
       completedAt: status.completedAt,
       rowCount: status.rowCount,
+      rowLimitReached: Boolean(status.rowLimitReached),
       maxRowsPerQuery: status.maxRowsPerQuery,
       maxRuntimeSeconds: status.maxRuntimeSeconds,
       maxExportRows: status.maxExportRows,
@@ -313,7 +329,7 @@ class McpToolError extends Error {}
 
 async function submitExecution(submit, request, requestId) {
   try {
-    return await submit(request, requestId);
+    return submissionResponse.parse(await submit(request, requestId));
   } catch (error) {
     if (error instanceof HttpError) {
       if (error.status === 409) {

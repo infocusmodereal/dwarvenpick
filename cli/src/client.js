@@ -47,6 +47,16 @@ export class DwarvenpickClient {
     return this.request('/api/datasources');
   }
 
+  async listConnectionProfiles({ connection, cursor } = {}) {
+    const params = new URLSearchParams();
+    if (connection) params.set('connection', connection);
+    if (cursor) {
+      params.set('afterDatasourceId', cursor.datasourceId);
+      if (cursor.credentialProfile != null) params.set('afterCredentialProfile', cursor.credentialProfile);
+    }
+    return this.request(`/api/datasources/profile-policies?${params}`);
+  }
+
   async inspectSchema(datasourceId, credentialProfile, selection) {
     const params = new URLSearchParams({ ...selection, credentialProfile });
     return this.request(`/api/datasources/${encodeURIComponent(datasourceId)}/schema-browser/profile?${params}`);

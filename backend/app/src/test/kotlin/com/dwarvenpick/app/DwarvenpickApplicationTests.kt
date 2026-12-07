@@ -501,6 +501,14 @@ class DwarvenpickApplicationTests {
             .andExpect(jsonPath("$[0].credentialProfilePolicies[0].justificationMode").value("NONE"))
 
         mockMvc
+            .perform(get("/api/datasources/profile-policies").cookie(*analystSession))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.entries.length()").value(1))
+            .andExpect(jsonPath("$.entries[0].id").value("trino-warehouse"))
+            .andExpect(jsonPath("$.entries[0].policy.credentialProfile").value("analyst-ro"))
+            .andExpect(jsonPath("$.entries[0].policy.canExport").value(false))
+
+        mockMvc
             .perform(
                 post("/api/queries")
                     .with(csrf())
@@ -644,6 +652,48 @@ class DwarvenpickApplicationTests {
             .andExpect(jsonPath("$.status").value("QUEUED"))
             .andExpect(jsonPath("$.datasourceId").value("trino-warehouse"))
             .andExpect(jsonPath("$.queryHash").isString)
+    }
+
+    @Test
+    fun `profile discovery continues within a connection and respects its filter`() {
+        val admin = loginLocalUser("admin", "Admin1234!")
+        val connection =
+            datasourceRegistryService
+                .createDatasource(
+                    CreateDatasourceRequest(
+                        name = "profile discovery fixture",
+                        engine = DatasourceEngine.POSTGRESQL,
+                        host = "localhost",
+                        driverId = "postgres-default",
+                    ),
+                ).id
+        repeat(13) { index ->
+            datasourceRegistryService.upsertCredentialProfile(
+                connection,
+                "profile-${index.toString().padStart(2, '0')}",
+                UpsertCredentialProfileRequest(username = "reader", password = "test-password"),
+            )
+        }
+        val endpoint = "/api/datasources/profile-policies"
+        mockMvc
+            .perform(get(endpoint).cookie(*admin).queryParam("connection", connection))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.entries.length()").value(12))
+            .andExpect(jsonPath("$.entries[0].id").value(connection))
+            .andExpect(jsonPath("$.entries[0].policy.credentialProfile").value("profile-00"))
+            .andExpect(jsonPath("$.nextCursor.datasourceId").value(connection))
+            .andExpect(jsonPath("$.nextCursor.credentialProfile").value("profile-11"))
+        mockMvc
+            .perform(
+                get(endpoint)
+                    .cookie(*admin)
+                    .queryParam("connection", connection)
+                    .queryParam("afterDatasourceId", connection)
+                    .queryParam("afterCredentialProfile", "profile-11"),
+            ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.entries.length()").value(1))
+            .andExpect(jsonPath("$.entries[0].policy.credentialProfile").value("profile-12"))
+            .andExpect(jsonPath("$.nextCursor").doesNotExist())
     }
 
     @Test

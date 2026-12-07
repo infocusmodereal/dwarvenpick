@@ -13,7 +13,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 const cliPath = fileURLToPath(new URL('../bin/dwarvenpick.js', import.meta.url));
 
 test('MCP stdio submits a read-only query, pages results, and exports CSV', { timeout: 15_000 }, async () => {
-  const { client, requests, exportDirectory, close } = await connectFixture();
+  const { client, requests, exportDirectory, close } = await connectFixture({ capped: true });
   try {
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((tool) => tool.name).sort(), [
@@ -48,6 +48,7 @@ test('MCP stdio submits a read-only query, pages results, and exports CSV', { ti
     const waited = await client.callTool({ name: 'wait_query', arguments: { executionId } });
     assert.equal(waited.structuredContent.status, 'SUCCEEDED');
     assert.equal(waited.structuredContent.waitTimedOut, false);
+    assert.equal(waited.structuredContent.rowLimitReached, true);
     const result = await client.callTool({
       name: 'get_query_results',
       arguments: { executionId, pageSize: 1 },
@@ -58,7 +59,7 @@ test('MCP stdio submits a read-only query, pages results, and exports CSV', { ti
       columns: [{ name: 'value', jdbcType: 'INTEGER' }],
       rows: [['1']],
       nextPageToken: 'next-page',
-      rowLimitReached: false,
+      rowLimitReached: true,
       truncated: true,
     });
     assert.equal(JSON.parse(result.content[0].text).truncated, true);
@@ -70,7 +71,7 @@ test('MCP stdio submits a read-only query, pages results, and exports CSV', { ti
     });
     assert.deepEqual(second.structuredContent.rows, [['2']]);
     assert.equal(second.structuredContent.nextPageToken, null);
-    assert.equal(second.structuredContent.truncated, false);
+    assert.equal(second.structuredContent.truncated, true);
 
     const exported = await client.callTool({
       name: 'export_query_results',
@@ -78,6 +79,7 @@ test('MCP stdio submits a read-only query, pages results, and exports CSV', { ti
     });
     assert.equal(exported.isError, undefined, JSON.stringify(exported.content));
     assert.equal(exported.structuredContent.rowCount, 2);
+    assert.equal(exported.structuredContent.rowLimitReached, true);
     const outputPath = exported.structuredContent.path;
     assert.match(relative(exportDirectory, outputPath), /^dwarvenpick-mcp-/);
     assert.equal(await readFile(outputPath, 'utf8'), 'value\n1\n2\n');
@@ -98,6 +100,36 @@ test('MCP stdio submits a read-only query, pages results, and exports CSV', { ti
     assert.equal(exports.length, 1);
     assert.equal(exports[0].query, '?headers=true&spreadsheet=true');
     assert.equal(exports[0].cookie, 'SESSION=test-session');
+  } finally {
+    await close();
+  }
+});
+
+test('MCP discovers profiles across a catalog larger than the tool result limit', { timeout: 15_000 }, async () => {
+  const profileNames = Array.from({ length: 230 }, (_, index) =>
+    `reader-${String(index).padStart(3, '0')}-${'a'.repeat(220)}`);
+  const { client, requests, close } = await connectFixture({ profileNames });
+  try {
+    const found = [];
+    let cursor;
+    do {
+      const { isError, content, structuredContent } = await client.callTool({
+        name: 'list_connections',
+        arguments: { connection: 'analytics', ...(cursor && { cursor }) },
+      });
+      assert.equal(isError, undefined, JSON.stringify(content));
+      for (const connection of structuredContent.connections) {
+        assert.equal(connection.id, 'analytics');
+        found.push(...connection.credentialProfilePolicies);
+      }
+      cursor = structuredContent.nextCursor;
+    } while (cursor);
+    assert.deepEqual(found.map(({ credentialProfile }) => credentialProfile), profileNames);
+    assert.ok(Buffer.byteLength(JSON.stringify(found)) > 64 * 1024);
+    assert.equal(requests.some(({ path }) => path === '/api/datasources'), false);
+    const params = new URLSearchParams(requests.filter(({ path }) => path.endsWith('/profile-policies'))[1].query);
+    assert.equal(params.get('connection'), 'analytics');
+    assert.equal(params.get('afterCredentialProfile'), profileNames[11]);
   } finally {
     await close();
   }
@@ -190,18 +222,23 @@ test('MCP sends authorized writes through the explicit single-statement route', 
   }
 });
 
-test('MCP reports an interrupted write submission without resubmitting', { timeout: 15_000 }, async () => {
-  const { client, requests, close } = await connectFixture({ writeUnavailable: true });
-  try {
-    const result = await client.callTool({ name: 'run_query', arguments: writeArguments });
-    assert.equal(result.isError, true);
-    assert.ok(result.content[0].text.includes(writeArguments.requestId));
-    assert.match(result.content[0].text, /could not confirm submission/);
-    assert.equal(requests.filter(({ path }) => path === '/api/queries/single-statement').length, 1);
-  } finally {
-    await close();
-  }
-});
+for (const writeFailure of ['unavailable', 'invalid-response']) {
+  test(`MCP preserves the request ID after an unconfirmed write submission (${writeFailure})`, { timeout: 15_000 }, async () => {
+    const { client, requests, close } = await connectFixture({ writeFailure });
+    try {
+      const { requestId: _, ...input } = writeArguments;
+      const result = await client.callTool({ name: 'run_query', arguments: input });
+      const submissions = requests.filter(({ path }) => path === '/api/queries/single-statement');
+      assert.equal(submissions.length, 1);
+      assert.match(submissions[0].idempotencyKey, /^[0-9a-f-]{36}$/);
+      assert.equal(result.isError, true);
+      assert.ok(result.content[0].text.includes(submissions[0].idempotencyKey));
+      assert.match(result.content[0].text, /could not confirm submission/);
+    } finally {
+      await close();
+    }
+  });
+}
 
 test('MCP stops an expired or interrupted wait and leaves cancellation to the explicit tool', { timeout: 15_000 }, async () => {
   const { client, requests, statusRequests, close } = await connectFixture({ keepRunning: true, modern: true });
@@ -250,8 +287,10 @@ async function connectFixture({
   denyExport = false,
   wideSchema = false,
   modern = false,
-  writeUnavailable = false,
+  writeFailure,
   keepRunning = false,
+  capped = false,
+  profileNames,
 } = {}) {
   const exportDirectory = await mkdtemp(join(tmpdir(), 'dwarvenpick-mcp-test-'));
   const requests = [];
@@ -283,17 +322,23 @@ async function connectFixture({
         res.setHeader('set-cookie', 'SESSION=test-session; HttpOnly');
         response = { username: 'analyst' };
         break;
-      case '/api/datasources':
-        response = [{
-          id: 'analytics',
-          name: 'Analytics',
-          engine: 'POSTGRESQL',
-          credentialProfilePolicies: [
-            { credentialProfile: 'reader', readOnly: true, justificationMode: 'NONE', canExport: true },
-            { credentialProfile: 'writer', readOnly: false, justificationMode: 'PROFILE_REQUIRED', maxRuntimeSeconds: 90 },
-          ],
-        }];
+      case '/api/datasources/profile-policies': {
+        const after = url.searchParams.get('afterCredentialProfile') ?? '';
+        const policies = (profileNames?.map((credentialProfile) => ({
+          credentialProfile, readOnly: true, justificationMode: 'NONE', canExport: true,
+        })) ?? [
+          { credentialProfile: 'reader', readOnly: true, justificationMode: 'NONE', canExport: true },
+          { credentialProfile: 'writer', readOnly: false, justificationMode: 'PROFILE_REQUIRED', maxRuntimeSeconds: 90 },
+        ]).filter(({ credentialProfile }) => credentialProfile > after);
+        const page = policies.slice(0, 12);
+        response = {
+          entries: page.map((policy) => ({ id: 'analytics', name: 'Analytics', engine: 'POSTGRESQL', policy })),
+          nextCursor: policies.length > page.length
+            ? { datasourceId: 'analytics', credentialProfile: page.at(-1).credentialProfile }
+            : null,
+        };
         break;
+      }
       case '/api/datasources/analytics/schema-browser/profile':
         response = { schemas: [{
           schema: wideSchema ? 'x'.repeat(70_000) : 'public',
@@ -305,15 +350,19 @@ async function connectFixture({
         response = deny ? { error: 'private database detail' } : { executionId: 'execution-1', status: 'QUEUED' };
         break;
       case '/api/queries/single-statement':
-        res.statusCode = writeUnavailable ? 503 : 200;
-        response = writeUnavailable ? { error: 'Unavailable' } : { executionId: 'execution-1', status: 'QUEUED' };
+        if (writeFailure === 'unavailable') {
+          res.statusCode = 503;
+          response = { error: 'Unavailable' };
+        } else {
+          response = writeFailure === 'invalid-response' ? null : { executionId: 'execution-1', status: 'QUEUED' };
+        }
         break;
       case '/api/queries/execution-1':
         statusChecks += 1;
         statusRequests.emit('poll');
         response = canceled
           ? { status: 'CANCELED', writeOutcomeUncertain: true }
-          : { status: keepRunning || statusChecks === 1 ? 'RUNNING' : 'SUCCEEDED', rowCount: 2, maxExportRows: 5000 };
+          : { status: keepRunning || statusChecks === 1 ? 'RUNNING' : 'SUCCEEDED', rowCount: 2, maxExportRows: 5000, rowLimitReached: capped };
         break;
       case '/api/queries/execution-1/cancel':
         canceled = true;
@@ -325,6 +374,7 @@ async function connectFixture({
           columns: [{ name: 'value', jdbcType: 'INTEGER' }],
           rows: [[next ? '2' : '1']],
           nextPageToken: next ? null : 'next-page',
+          rowLimitReached: capped,
         };
         break;
       }

@@ -40,6 +40,23 @@ data class DatasourceResponse(
     val credentialProfilePolicies: List<EffectiveCredentialProfilePolicyResponse> = emptyList(),
 )
 
+data class DatasourceProfileCursor(
+    val datasourceId: String,
+    val credentialProfile: String? = null,
+)
+
+data class DatasourceProfileEntry(
+    val id: String,
+    val name: String,
+    val engine: String,
+    val policy: EffectiveCredentialProfilePolicyResponse?,
+)
+
+data class DatasourceProfilePage(
+    val entries: List<DatasourceProfileEntry>,
+    val nextCursor: DatasourceProfileCursor?,
+)
+
 data class EffectiveCredentialProfilePolicyResponse(
     val credentialProfile: String,
     val readOnly: Boolean,

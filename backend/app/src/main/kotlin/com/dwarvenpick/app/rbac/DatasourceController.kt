@@ -34,6 +34,24 @@ class DatasourceController(
         return effectiveDatasourcePolicyService.listPermittedDatasources(principal)
     }
 
+    @GetMapping("/profile-policies")
+    fun listPermittedProfilePage(
+        @RequestParam(required = false) connection: String?,
+        @RequestParam(required = false) afterDatasourceId: String?,
+        @RequestParam(required = false) afterCredentialProfile: String?,
+        authentication: Authentication,
+    ): DatasourceProfilePage {
+        if (afterDatasourceId == null && afterCredentialProfile != null) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "A profile cursor requires a connection ID.")
+        }
+        val principal = authenticatedPrincipalResolver.resolve(authentication)
+        return effectiveDatasourcePolicyService.listPermittedProfilePage(
+            principal,
+            connection,
+            afterDatasourceId?.let { DatasourceProfileCursor(it, afterCredentialProfile) },
+        )
+    }
+
     @GetMapping("/{datasourceId}/schema-browser", params = ["stream=true"])
     fun streamSchemaBrowser(
         @PathVariable datasourceId: String,
