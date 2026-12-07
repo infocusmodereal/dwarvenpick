@@ -81,7 +81,7 @@ function createServer(config, version) {
 
   register(
     'run_read_only_query',
-    'Run one read-only SQL statement using a read-only profile from list_connections. Returns a preview of up to 100 rows.',
+    'Run one SQL statement with a read-only profile from list_connections. The backend applies the effective profile limits. Returns a preview of up to 100 rows.',
     z.strictObject({
       connection: connectionId,
       credentialProfile: z.string().trim().min(1).max(256),
@@ -100,7 +100,6 @@ function createServer(config, version) {
       const status = await waitForQuery(client, executionId, {
         quiet: true,
         pollIntervalMs: 500,
-        timeoutMs: 40_000,
         signal,
       });
       if (status.status !== 'SUCCEEDED') {

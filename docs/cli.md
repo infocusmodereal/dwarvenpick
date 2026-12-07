@@ -94,9 +94,9 @@ executable, set `command` to the installed executable's absolute path.
 
 Read-only query execution requires Dwarvenpick v0.53.0 or later. From `list_connections`, select a connection and
 profile. Then call `run_read_only_query` with those IDs and SQL such as `SELECT 1 AS value`. Dwarvenpick applies
-the existing authorization and audit rules, a ceiling of 100 rows and 30 seconds of execution, and any stricter
-limits of the profile. The preview defaults to 25 rows and reports whether more rows were available or the backend
-hit its row limit. If a profile requires justification, set `DWARVENPICK_JUSTIFICATION` before launching the server.
+the effective credential profile's execution limits and the same authorization and audit rules as the CLI.
+The preview defaults to 25 rows and accepts up to 100 rows per response. It reports whether more rows were available
+or the backend hit its row limit. If a profile requires justification, set `DWARVENPICK_JUSTIFICATION` before launching the server.
 For a response that exceeds the MCP size limit, narrow the metadata scope or select fewer columns and rows.
 
 ## List connections

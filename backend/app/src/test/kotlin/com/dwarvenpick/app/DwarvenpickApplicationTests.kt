@@ -670,7 +670,7 @@ class DwarvenpickApplicationTests {
     }
 
     @Test
-    fun `read only submission caps the execution and uses existing result authorization`() {
+    fun `read only submission uses the effective profile execution limits`() {
         val analyst = loginLocalUser("analyst", "Analyst123!")
         val request =
             """
@@ -691,9 +691,10 @@ class DwarvenpickApplicationTests {
         mockMvc
             .perform(get("/api/queries/$executionId").cookie(*analyst))
             .andExpect(status().isOk)
-            .andExpect(jsonPath("$.maxRowsPerQuery").value(100))
-            .andExpect(jsonPath("$.maxRuntimeSeconds").value(30))
-            .andExpect(jsonPath("$.rowLimitReached").value(true))
+            .andExpect(jsonPath("$.maxRowsPerQuery").value(2000))
+            .andExpect(jsonPath("$.maxRuntimeSeconds").value(180))
+            .andExpect(jsonPath("$.rowCount").value(101))
+            .andExpect(jsonPath("$.rowLimitReached").value(false))
         mockMvc
             .perform(get("/api/queries/$executionId/results").cookie(*analyst).queryParam("pageSize", "10"))
             .andExpect(status().isOk)

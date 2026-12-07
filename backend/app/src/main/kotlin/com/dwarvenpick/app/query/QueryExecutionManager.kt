@@ -228,11 +228,10 @@ class QueryExecutionManager(
         val executionId = QuerySubmissionIdentity.executionId(idempotencyKey, actorId)
 
         val effectiveLimits = queryExecutionLimitPolicy.resolve(policy)
-        val maxRows = if (requireReadOnly) effectiveLimits.maxRowsPerQuery.coerceAtMost(100) else effectiveLimits.maxRowsPerQuery
+        val maxRows = effectiveLimits.maxRowsPerQuery
         val maxBufferedBytes = queryExecutionProperties.maxBufferedBytes.coerceAtLeast(1L)
         val maxCellBytes = queryExecutionProperties.maxCellBytes.coerceAtLeast(1)
-        val maxRuntimeSeconds =
-            if (requireReadOnly) effectiveLimits.maxRuntimeSeconds.coerceAtMost(30) else effectiveLimits.maxRuntimeSeconds
+        val maxRuntimeSeconds = effectiveLimits.maxRuntimeSeconds
         val concurrencyLimit = effectiveLimits.concurrencyLimit
 
         val record =

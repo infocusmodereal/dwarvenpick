@@ -47,6 +47,7 @@ test('MCP stdio uses the authenticated API and the dedicated read-only route', {
     assert.equal(submissions[0].csrf, 'test-token');
     assert.equal(submissions[0].cookie, 'SESSION=test-session');
     assert.equal(requests.filter(({ path }) => path === '/api/auth/login').length, 1);
+    assert.equal(requests.filter(({ path }) => path === '/api/queries/execution-1').length, 2);
     assert.equal(requests.filter(({ path }) => path.endsWith('/results')).length, 1);
   } finally {
     await close();
@@ -78,6 +79,7 @@ test('MCP sanitizes denial responses and bounds tool output', { timeout: 15_000 
 
 async function connectFixture({ deny = false, wideSchema = false, modern = false } = {}) {
   const requests = [];
+  let statusChecks = 0;
   const api = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     let body = '';
@@ -123,7 +125,8 @@ async function connectFixture({ deny = false, wideSchema = false, modern = false
         response = deny ? { error: 'private database detail' } : { executionId: 'execution-1' };
         break;
       case '/api/queries/execution-1':
-        response = { status: 'SUCCEEDED' };
+        statusChecks += 1;
+        response = { status: statusChecks === 1 ? 'RUNNING' : 'SUCCEEDED' };
         break;
       case '/api/queries/execution-1/results':
         response = {

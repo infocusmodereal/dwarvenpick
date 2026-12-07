@@ -24,7 +24,7 @@ export async function authenticate(client, config) {
 }
 
 export async function waitForQuery(client, executionId, config, streams = process, signalTarget = process) {
-  const deadline = Date.now() + config.timeoutMs;
+  const deadline = config.timeoutMs === undefined ? Infinity : Date.now() + config.timeoutMs;
   let interrupted = false;
   const onInterrupt = () => {
     interrupted = true;
