@@ -8,7 +8,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod/v4';
 import { UsageError } from './args.js';
-import { DwarvenpickClient, HttpError, ResponseTooLargeError } from './client.js';
+import { DwarvenpickClient, HttpError, InvalidApiResponseError, ResponseTooLargeError } from './client.js';
 import { streamCsvExport } from './query-output.js';
 import { authenticate, isActiveQueryStatus } from './query-session.js';
 
@@ -28,6 +28,12 @@ const submissionResponse = z.object({
   executionId: executionIdInput,
   status: queryStatusState,
   writeOutcomeUncertain: z.boolean().optional(),
+});
+const resultPageResponse = z.object({
+  columns: z.array(z.object({ name: z.string(), jdbcType: z.string(), updateCount: z.boolean().optional() })),
+  rows: z.array(z.array(z.string().nullable())),
+  nextPageToken: z.string().min(1).nullable().optional(),
+  rowLimitReached: z.boolean().optional(),
 });
 const queryInput = z.strictObject({
   connection: connectionId,
@@ -81,7 +87,7 @@ function createServer(config, version) {
       connection: connectionId.optional(),
       cursor: z.strictObject({
         datasourceId: connectionId,
-        credentialProfile: credentialProfileInput.nullable().optional(),
+        credentialProfile: credentialProfileInput,
       }).optional(),
     }),
     async (client, input) => {
@@ -91,7 +97,7 @@ function createServer(config, version) {
         if (!connections.has(id)) {
           connections.set(id, { id, name, engine, credentialProfilePolicies: [] });
         }
-        if (policy) connections.get(id).credentialProfilePolicies.push(policy);
+        connections.get(id).credentialProfilePolicies.push(policy);
       }
       return { connections: [...connections.values()], nextCursor: nextCursor ?? null };
     },
@@ -285,7 +291,11 @@ function createServer(config, version) {
   async function readPage(client, executionId, options, signal) {
     const { rowCount } = await successfulExecution(client, executionId, signal);
     try {
-      const page = await client.queryResults(executionId, options);
+      const parsed = resultPageResponse.safeParse(await client.queryResults(executionId, options));
+      if (!parsed.success) {
+        throw new InvalidApiResponseError('Dwarvenpick did not return a valid results page.');
+      }
+      const page = parsed.data;
       return {
         executionId,
         rowCount,
@@ -363,7 +373,7 @@ function result(data) {
 
 function toolError(error, signal) {
   let text = 'Dwarvenpick could not complete the request. Check the configured URL and application availability.';
-  if (error instanceof McpToolError || error instanceof UsageError) {
+  if (error instanceof McpToolError || error instanceof UsageError || error instanceof InvalidApiResponseError) {
     text = error.message;
   } else if (signal.aborted) {
     text = 'The request was canceled.';

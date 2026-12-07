@@ -1,5 +1,6 @@
 package com.dwarvenpick.app.rbac
 
+import com.dwarvenpick.app.datasource.DatasourceEngine
 import com.dwarvenpick.app.persistence.PersistenceSchemaInitializer
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.RowMapper
@@ -124,9 +125,28 @@ class RbacRepository(
         return group
     }
 
-    fun listDatasourceAccess(groupId: String? = null): List<DatasourceAccessRecord> {
-        val whereClause = if (groupId == null) "" else "WHERE group_id = :groupId"
-        return namedParameterJdbcTemplate.query(
+    fun listDatasourceAccess(groupId: String? = null): List<DatasourceAccessRecord> =
+        if (groupId == null) {
+            queryDatasourceAccess("", MapSqlParameterSource())
+        } else {
+            queryDatasourceAccess("WHERE group_id = :groupId", MapSqlParameterSource("groupId", groupId))
+        }
+
+    internal fun listDatasourceAccessForProfiles(profiles: List<CatalogProfileEntry>): List<DatasourceAccessRecord> =
+        if (profiles.isEmpty()) {
+            emptyList()
+        } else {
+            queryDatasourceAccess(
+                "WHERE (datasource_id, credential_profile) IN (:profiles)",
+                MapSqlParameterSource("profiles", profiles.map { arrayOf(it.id, it.credentialProfile) }),
+            )
+        }
+
+    private fun queryDatasourceAccess(
+        whereClause: String,
+        parameters: MapSqlParameterSource,
+    ): List<DatasourceAccessRecord> =
+        namedParameterJdbcTemplate.query(
             """
             SELECT group_id, datasource_id, can_query, can_export, read_only, max_rows_per_query,
                    max_runtime_seconds, concurrency_limit, credential_profile
@@ -134,9 +154,62 @@ class RbacRepository(
             $whereClause
             ORDER BY group_id, datasource_id
             """.trimIndent(),
-            groupId?.let { mapOf("groupId" to it) } ?: emptyMap<String, Any>(),
+            parameters,
             accessRowMapper,
         )
+
+    internal fun listPermittedProfilePage(
+        datasourceId: String?,
+        cursor: DatasourceProfileCursor?,
+        groups: Set<String>?,
+        limit: Int,
+    ): List<CatalogProfileEntry> {
+        if (groups?.isEmpty() == true) return emptyList()
+
+        val conditions = mutableListOf<String>()
+        val parameters = MapSqlParameterSource("limit", limit)
+        if (datasourceId != null) {
+            conditions += "d.datasource_id = :datasourceId"
+            parameters.addValue("datasourceId", datasourceId)
+        }
+        if (cursor != null) {
+            conditions +=
+                "(d.datasource_id > :afterDatasourceId OR " +
+                "(d.datasource_id = :afterDatasourceId AND p.profile_id > :afterProfile))"
+            parameters.addValue("afterDatasourceId", cursor.datasourceId)
+            parameters.addValue("afterProfile", cursor.credentialProfile)
+        }
+        if (groups != null) {
+            conditions +=
+                """
+                EXISTS (
+                    SELECT 1 FROM rbac_datasource_access a
+                    WHERE a.datasource_id = d.datasource_id AND a.credential_profile = p.profile_id
+                      AND a.can_query = TRUE AND a.group_id IN (:groups)
+                )
+                """.trimIndent()
+            parameters.addValue("groups", groups)
+        }
+        val whereClause = if (conditions.isEmpty()) "" else conditions.joinToString(" AND ", prefix = "WHERE ")
+        return namedParameterJdbcTemplate.query(
+            """
+            SELECT d.datasource_id, d.datasource_name, d.engine, p.profile_id, p.sysadmin
+            FROM managed_datasources d
+            JOIN managed_credential_profiles p ON p.datasource_id = d.datasource_id
+            $whereClause
+            ORDER BY d.datasource_id, p.profile_id
+            LIMIT :limit
+            """.trimIndent(),
+            parameters,
+        ) { row, _ ->
+            CatalogProfileEntry(
+                id = row.getString("datasource_id"),
+                name = row.getString("datasource_name"),
+                engine = DatasourceEngine.valueOf(row.getString("engine")),
+                credentialProfile = row.getString("profile_id"),
+                sysadmin = row.getBoolean("sysadmin"),
+            )
+        }
     }
 
     @Transactional

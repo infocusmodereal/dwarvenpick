@@ -41,15 +41,15 @@ class DatasourceController(
         @RequestParam(required = false) afterCredentialProfile: String?,
         authentication: Authentication,
     ): DatasourceProfilePage {
-        if (afterDatasourceId == null && afterCredentialProfile != null) {
-            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "A profile cursor requires a connection ID.")
-        }
+        val cursor =
+            when {
+                afterDatasourceId == null && afterCredentialProfile == null -> null
+                afterDatasourceId.isNullOrBlank() || afterCredentialProfile.isNullOrBlank() ->
+                    throw ResponseStatusException(HttpStatus.BAD_REQUEST, "A profile cursor requires a connection ID and profile.")
+                else -> DatasourceProfileCursor(afterDatasourceId, afterCredentialProfile)
+            }
         val principal = authenticatedPrincipalResolver.resolve(authentication)
-        return effectiveDatasourcePolicyService.listPermittedProfilePage(
-            principal,
-            connection,
-            afterDatasourceId?.let { DatasourceProfileCursor(it, afterCredentialProfile) },
-        )
+        return effectiveDatasourcePolicyService.listPermittedProfilePage(principal, connection, cursor)
     }
 
     @GetMapping("/{datasourceId}/schema-browser", params = ["stream=true"])

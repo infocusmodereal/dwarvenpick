@@ -100,7 +100,7 @@ executable, set `command` to the installed executable's absolute path.
 
 The profile-aware MCP tools require Dwarvenpick v0.53.0 or later. Choose a connection and profile from
 `list_connections`. Return its `nextCursor` as `cursor` for the next page, or set `connection` to list one
-connection's profiles. A connection can span multiple pages. Pass the selected profile as `credentialProfile`
+connection's profiles. A connection with multiple authorized profiles can span multiple pages. Pass the selected profile as `credentialProfile`
 to inspect schemas or run SQL. Use
 `run_read_only_query` for a read-only profile and `run_query` for a write-capable profile. Dwarvenpick applies
 the same profile limits, authorization and audit rules as the CLI. When required, pass a change ticket or

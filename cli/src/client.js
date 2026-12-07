@@ -52,7 +52,7 @@ export class DwarvenpickClient {
     if (connection) params.set('connection', connection);
     if (cursor) {
       params.set('afterDatasourceId', cursor.datasourceId);
-      if (cursor.credentialProfile != null) params.set('afterCredentialProfile', cursor.credentialProfile);
+      params.set('afterCredentialProfile', cursor.credentialProfile);
     }
     return this.request(`/api/datasources/profile-policies?${params}`);
   }
@@ -142,6 +142,11 @@ export class DwarvenpickClient {
       const message = responseErrorMessage(responseBody, response.statusText, response.status);
       throw new HttpError(message, response.status, responseBody);
     }
+    const contentType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+    if (response.status !== 200 || contentType !== 'text/csv') {
+      await response.body?.cancel().catch(() => {});
+      throw new InvalidApiResponseError('Dwarvenpick did not return a CSV export.');
+    }
     return response;
   }
 
@@ -215,6 +220,7 @@ async function readBoundedText(response, maxBytes) {
 }
 
 export class ResponseTooLargeError extends Error {}
+export class InvalidApiResponseError extends Error {}
 
 function responseErrorMessage(responseBody, statusText, status) {
   if (responseBody && typeof responseBody === 'object') {

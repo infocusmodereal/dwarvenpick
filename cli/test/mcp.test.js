@@ -162,6 +162,26 @@ test('MCP export uses backend authorization and cleans up on denial', { timeout:
   }
 });
 
+test('MCP rejects non-API responses in place of results and removes the incomplete export', { timeout: 15_000 }, async () => {
+  const { client, exportDirectory, close } = await connectFixture({ invalidResults: true });
+  try {
+    const { structuredContent: { executionId } } = await client.callTool({
+      name: 'run_read_only_query',
+      arguments: { connection: 'analytics', credentialProfile: 'reader', sql: 'SELECT 1' },
+    });
+    await client.callTool({ name: 'wait_query', arguments: { executionId } });
+    const page = await client.callTool({ name: 'get_query_results', arguments: { executionId } });
+    assert.equal(page.isError, true);
+    assert.match(page.content[0].text, /valid results page/);
+    const exported = await client.callTool({ name: 'export_query_results', arguments: { executionId } });
+    assert.equal(exported.isError, true);
+    assert.match(exported.content[0].text, /did not return a CSV export/);
+    assert.deepEqual(await readdir(exportDirectory), []);
+  } finally {
+    await close();
+  }
+});
+
 test('MCP sanitizes denial responses and bounds tool output', { timeout: 15_000 }, async () => {
   const { client, requests, close } = await connectFixture({ deny: true, wideSchema: true, modern: true });
   try {
@@ -291,6 +311,7 @@ async function connectFixture({
   keepRunning = false,
   capped = false,
   profileNames,
+  invalidResults = false,
 } = {}) {
   const exportDirectory = await mkdtemp(join(tmpdir(), 'dwarvenpick-mcp-test-'));
   const requests = [];
@@ -312,6 +333,11 @@ async function connectFixture({
       csrf: req.headers['x-test-csrf'],
       idempotencyKey: req.headers['idempotency-key'],
     });
+    if (invalidResults && /\/(results|export\.csv)$/.test(url.pathname)) {
+      res.setHeader('content-type', 'text/html');
+      res.end('<html>Signed out</html>');
+      return;
+    }
     res.setHeader('content-type', 'application/json');
     let response;
     switch (url.pathname) {

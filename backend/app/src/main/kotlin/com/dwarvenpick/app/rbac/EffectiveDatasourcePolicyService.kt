@@ -6,11 +6,14 @@ import com.dwarvenpick.app.datasource.DatasourceRegistryService
 import com.dwarvenpick.app.query.QueryExecutionLimitPolicy
 import com.dwarvenpick.app.query.QueryJustificationPolicy
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
+import org.springframework.transaction.annotation.Transactional
 
 @Service
 class EffectiveDatasourcePolicyService(
     private val datasourceRegistryService: DatasourceRegistryService,
     private val rbacService: RbacService,
+    private val rbacRepository: RbacRepository,
     private val queryJustificationPolicy: QueryJustificationPolicy,
     private val queryExecutionLimitPolicy: QueryExecutionLimitPolicy,
 ) {
@@ -24,50 +27,34 @@ class EffectiveDatasourcePolicyService(
             }.toList()
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     fun listPermittedProfilePage(
         principal: AuthenticatedUserPrincipal,
         datasourceId: String?,
         cursor: DatasourceProfileCursor?,
     ): DatasourceProfilePage {
-        val allAccessRules = rbacService.datasourceAccessSnapshot()
-        val page =
-            permittedCatalog(principal, allAccessRules)
-                .filter { datasource -> datasourceId == null || datasource.id == datasourceId }
-                .filter { datasource -> cursor == null || datasource.id >= cursor.datasourceId }
-                .sortedBy { it.id }
-                .flatMap { datasource ->
-                    candidateProfiles(principal, datasource, allAccessRules)
-                        .asSequence()
-                        .sorted()
-                        .map { profile -> ProfilePosition(datasource, profile) }
-                        .ifEmpty { sequenceOf(ProfilePosition(datasource, null)) }
-                }.filter { position -> position.isAfter(cursor) }
-                .take(PROFILE_PAGE_SIZE + 1)
-                .toList()
+        val groups = principal.groups.takeUnless { principal.roles.contains(SYSTEM_ADMIN_ROLE) }
+        val page = rbacRepository.listPermittedProfilePage(datasourceId, cursor, groups, PROFILE_PAGE_SIZE + 1)
         val entries = page.take(PROFILE_PAGE_SIZE)
+        val accessRules = rbacRepository.listDatasourceAccessForProfiles(entries)
         return DatasourceProfilePage(
-            entries.map { (datasource, profile) ->
-                DatasourceProfileEntry(
-                    datasource.id,
-                    datasource.name,
-                    datasource.engine.name,
-                    profile?.let { effectiveProfilePolicy(principal, datasource.id, it, allAccessRules) },
-                )
+            entries.map { entry ->
+                val policy =
+                    rbacService.resolveConfiguredProfilePolicy(
+                        principal,
+                        entry.id,
+                        entry.credentialProfile,
+                        entry.engine,
+                        entry.sysadmin,
+                        accessRules,
+                    )
+                val canExport = rbacService.canExportForProfile(principal, entry.id, entry.credentialProfile, accessRules)
+                DatasourceProfileEntry(entry.id, entry.name, entry.engine.name, effectiveProfilePolicy(policy, canExport))
             },
             entries.lastOrNull()?.takeIf { page.size > PROFILE_PAGE_SIZE }?.let {
-                DatasourceProfileCursor(it.datasource.id, it.profile)
+                DatasourceProfileCursor(it.id, it.credentialProfile)
             },
         )
-    }
-
-    private data class ProfilePosition(
-        val datasource: CatalogDatasourceEntry,
-        val profile: String?,
-    ) {
-        fun isAfter(cursor: DatasourceProfileCursor?): Boolean =
-            cursor == null ||
-                datasource.id > cursor.datasourceId ||
-                (datasource.id == cursor.datasourceId && profile.orEmpty() > cursor.credentialProfile.orEmpty())
     }
 
     private fun permittedCatalog(
@@ -132,34 +119,21 @@ class EffectiveDatasourcePolicyService(
             )
 
         return orderedProfiles.map { credentialProfile ->
-            effectiveProfilePolicy(principal, datasource.id, credentialProfile, allAccessRules)
+            val policy = rbacService.resolveQueryAccessPolicyForProfile(principal, datasource.id, credentialProfile, allAccessRules)
+            val canExport = rbacService.canUserExport(principal, datasource.id, credentialProfile, allAccessRules)
+            effectiveProfilePolicy(policy, canExport)
         }
     }
 
     private fun effectiveProfilePolicy(
-        principal: AuthenticatedUserPrincipal,
-        datasourceId: String,
-        credentialProfile: String,
-        allAccessRules: List<DatasourceAccessRecord>,
+        policy: QueryAccessPolicy,
+        canExport: Boolean,
     ): EffectiveCredentialProfilePolicyResponse {
-        val policy =
-            rbacService.resolveQueryAccessPolicyForProfile(
-                principal = principal,
-                datasourceId = datasourceId,
-                credentialProfile = credentialProfile,
-                allAccessRules = allAccessRules,
-            )
         val effectiveLimits = queryExecutionLimitPolicy.resolve(policy)
         return EffectiveCredentialProfilePolicyResponse(
-            credentialProfile = credentialProfile,
+            credentialProfile = policy.credentialProfile,
             readOnly = policy.readOnly,
-            canExport =
-                rbacService.canUserExport(
-                    principal = principal,
-                    datasourceId = datasourceId,
-                    credentialProfile = credentialProfile,
-                    allAccessRules = allAccessRules,
-                ),
+            canExport = canExport,
             maxRowsPerQuery = effectiveLimits.maxRowsPerQuery,
             maxRuntimeSeconds = effectiveLimits.maxRuntimeSeconds,
             concurrencyLimit = effectiveLimits.concurrencyLimit,
