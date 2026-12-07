@@ -17,6 +17,7 @@ output/
 backend/**/build/
 frontend/dist/
 frontend/node_modules/
+cli/node_modules/
 *.tsbuildinfo
 
 # Gradle

@@ -304,6 +304,15 @@ class RbacService(
             throw DatasourceNotFoundException("Datasource '$datasourceId' was not found.")
         }
 
+        return canExportForProfile(principal, datasourceId, credentialProfile, allAccessRules)
+    }
+
+    internal fun canExportForProfile(
+        principal: AuthenticatedUserPrincipal,
+        datasourceId: String,
+        credentialProfile: String,
+        allAccessRules: List<DatasourceAccessRecord>,
+    ): Boolean {
         val normalizedCredentialProfile = credentialProfile.trim()
         if (normalizedCredentialProfile.isBlank()) {
             return false
@@ -450,13 +459,29 @@ class RbacService(
             throw DatasourceNotFoundException("Datasource '$datasourceId' was not found.")
         }
 
-        val availableProfiles = datasourceRegistryService.listCredentialProfiles(datasourceId).associateBy { it.profileId }
-        if (credentialProfile !in availableProfiles) {
-            throw IllegalArgumentException(
-                "credentialProfile '$credentialProfile' is not available for datasource '$datasourceId'.",
-            )
-        }
+        val profile =
+            datasourceRegistryService.listCredentialProfiles(datasourceId).firstOrNull { it.profileId == credentialProfile }
+                ?: throw IllegalArgumentException(
+                    "credentialProfile '$credentialProfile' is not available for datasource '$datasourceId'.",
+                )
+        return resolveConfiguredProfilePolicy(
+            principal,
+            datasourceId,
+            credentialProfile,
+            datasourceRegistryService.engineForDatasource(datasourceId),
+            profile.sysadmin,
+            allAccessRules,
+        )
+    }
 
+    internal fun resolveConfiguredProfilePolicy(
+        principal: AuthenticatedUserPrincipal,
+        datasourceId: String,
+        credentialProfile: String,
+        engine: DatasourceEngine,
+        sysadmin: Boolean,
+        allAccessRules: List<DatasourceAccessRecord>,
+    ): QueryAccessPolicy {
         val isSystemAdmin = principal.roles.contains("SYSTEM_ADMIN")
         val matchingAccessRules =
             allAccessRules
@@ -482,8 +507,8 @@ class RbacService(
 
         return QueryAccessPolicy(
             credentialProfile = credentialProfile,
-            sysadminProfile = availableProfiles.getValue(credentialProfile).sysadmin,
-            engine = datasourceRegistryService.engineForDatasource(datasourceId),
+            sysadminProfile = sysadmin,
+            engine = engine,
             readOnly = resolvedReadOnly,
             maxRowsPerQuery = resolveLimit(matchingAccessRules.map { access -> access.maxRowsPerQuery }, 5000),
             maxRuntimeSeconds = resolveLimit(matchingAccessRules.map { access -> access.maxRuntimeSeconds }, 300),

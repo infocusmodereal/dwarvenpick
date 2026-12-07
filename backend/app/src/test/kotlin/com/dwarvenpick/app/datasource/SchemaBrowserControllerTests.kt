@@ -4,11 +4,13 @@ import com.dwarvenpick.app.auth.AuthenticatedPrincipalResolver
 import com.dwarvenpick.app.auth.AuthenticatedUserPrincipal
 import com.dwarvenpick.app.rbac.DatasourceController
 import com.dwarvenpick.app.rbac.EffectiveDatasourcePolicyService
+import com.dwarvenpick.app.rbac.QueryAccessDeniedException
 import com.dwarvenpick.app.rbac.QueryAccessPolicy
 import com.dwarvenpick.app.rbac.RbacService
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
@@ -61,6 +63,33 @@ class SchemaBrowserControllerTests {
                 .andExpect(header().string("X-Accel-Buffering", "no"))
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.error").value("Unable to load schema browser data right now."))
+        }
+    }
+
+    @Test
+    fun `explicit schema profile is authorized before opening its pool`() {
+        SchemaBrowserStreamService(service, jacksonObjectMapper(), properties).use { streams ->
+            `when`(resolver.resolve(authentication)).thenReturn(principal)
+            `when`(rbac.canUserQuery(principal, "trino")).thenReturn(true)
+            `when`(rbac.resolveQueryAccessPolicy(principal, "trino", "denied"))
+                .thenThrow(QueryAccessDeniedException("Profile access denied."))
+            `when`(rbac.resolveQueryAccessPolicy(principal, "trino", "writer"))
+                .thenReturn(QueryAccessPolicy("writer", DatasourceEngine.TRINO, false, 100, 10, 1))
+            `when`(pools.openConnection("trino", "writer")).thenThrow(IllegalStateException("private driver failure"))
+            val mvc = mvc(streams)
+            val endpoint = "/api/datasources/trino/schema-browser/profile"
+            mvc.perform(get(endpoint).principal(authentication)).andExpect(status().isBadRequest)
+            mvc
+                .perform(get(endpoint).queryParam("credentialProfile", " ").principal(authentication))
+                .andExpect(status().isBadRequest)
+            mvc
+                .perform(get(endpoint).queryParam("credentialProfile", "denied").principal(authentication))
+                .andExpect(status().isForbidden)
+            verifyNoInteractions(pools)
+            mvc
+                .perform(get(endpoint).queryParam("credentialProfile", "writer").principal(authentication))
+                .andExpect(status().isBadGateway)
+            verify(pools).openConnection("trino", "writer")
         }
     }
 

@@ -28,6 +28,7 @@ import com.dwarvenpick.app.query.QueryReadOnlyViolationException
 import com.dwarvenpick.app.query.QueryResultsExpiredException
 import com.dwarvenpick.app.query.QueryResultsNotReadyException
 import com.dwarvenpick.app.query.QueryResultsRequest
+import com.dwarvenpick.app.query.QuerySubmissionMode
 import com.dwarvenpick.app.query.QueryValidationRequest
 import com.dwarvenpick.app.query.QueryValidationService
 import io.micrometer.core.instrument.MeterRegistry
@@ -69,6 +70,27 @@ class QueryController(
         @Valid @RequestBody request: QueryExecutionRequest,
         authentication: Authentication,
         httpServletRequest: HttpServletRequest,
+    ): ResponseEntity<Any> = submitQuery(request, authentication, httpServletRequest, QuerySubmissionMode.STANDARD)
+
+    @PostMapping("/read-only")
+    fun executeReadOnlyQuery(
+        @Valid @RequestBody request: QueryExecutionRequest,
+        authentication: Authentication,
+        httpServletRequest: HttpServletRequest,
+    ): ResponseEntity<Any> = submitQuery(request, authentication, httpServletRequest, QuerySubmissionMode.READ_ONLY_STATEMENT)
+
+    @PostMapping("/single-statement")
+    fun executeSingleStatement(
+        @Valid @RequestBody request: QueryExecutionRequest,
+        authentication: Authentication,
+        httpServletRequest: HttpServletRequest,
+    ): ResponseEntity<Any> = submitQuery(request, authentication, httpServletRequest, QuerySubmissionMode.SINGLE_STATEMENT)
+
+    private fun submitQuery(
+        request: QueryExecutionRequest,
+        authentication: Authentication,
+        httpServletRequest: HttpServletRequest,
+        mode: QuerySubmissionMode,
     ): ResponseEntity<Any> {
         val principal = authenticatedPrincipalResolver.resolve(authentication)
         val datasourceId = request.datasourceId.trim()
@@ -77,7 +99,11 @@ class QueryController(
                 .status(HttpStatus.LOCKED)
                 .body(ErrorResponse("Connection '$datasourceId' is paused by an administrator."))
         }
+        val idempotencyKey = httpServletRequest.getHeader("Idempotency-Key")
         return try {
+            require(mode == QuerySubmissionMode.STANDARD || !request.credentialProfile.isNullOrBlank()) {
+                "An explicit credential profile is required."
+            }
             val accessPolicy =
                 rbacService.resolveQueryAccessPolicy(
                     principal = principal,
@@ -90,8 +116,9 @@ class QueryController(
                     ipAddress = httpServletRequest.remoteAddr,
                     request = request,
                     policy = accessPolicy,
-                    idempotencyKey = httpServletRequest.getHeader("Idempotency-Key"),
+                    idempotencyKey = idempotencyKey,
                     actorId = principal.userId,
+                    mode = mode,
                 )
             ResponseEntity.ok(response)
         } catch (ex: QueryAccessDeniedException) {

@@ -29,6 +29,7 @@ The CLI version should match the app release version shown by `/api/version` and
 
 ```bash
 cd dwarvenpick/cli
+npm ci
 npm link
 ```
 
@@ -148,9 +149,19 @@ dwarvenpick query \
   write-like scripts.
 - OIDC providers such as Keycloak or JumpCloud are supported by the web UI. Use Local or LDAP for CLI password login.
 
+## MCP server
+
+Run `dwarvenpick mcp` as a local stdio server from an MCP client. It lists available connections, inspects schema
+metadata, and runs single SQL statements with an explicit authorized credential profile. Dwarvenpick applies the
+signed-in account's RBAC and audit rules, including justification requirements for writes. Use the execution ID
+to check status, wait asynchronously, cancel or retrieve results. The tools support paginated JSON and governed
+CSV exports to a local file. See the
+[MCP setup guide](https://github.com/infocusmodereal/dwarvenpick/blob/main/docs/cli.md#connect-an-mcp-client).
+
 ## Development
 
 ```bash
+npm ci
 npm test
 npm pack --dry-run
 ```

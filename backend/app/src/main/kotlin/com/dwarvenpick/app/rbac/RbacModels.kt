@@ -1,5 +1,6 @@
 package com.dwarvenpick.app.rbac
 
+import com.dwarvenpick.app.datasource.DatasourceEngine
 import com.dwarvenpick.app.query.QueryJustificationMode
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
@@ -38,6 +39,31 @@ data class DatasourceResponse(
     val credentialProfiles: Set<String>,
     val sysadminCredentialProfiles: Set<String>,
     val credentialProfilePolicies: List<EffectiveCredentialProfilePolicyResponse> = emptyList(),
+)
+
+data class DatasourceProfileCursor(
+    val datasourceId: String,
+    val credentialProfile: String,
+)
+
+internal data class CatalogProfileEntry(
+    val id: String,
+    val name: String,
+    val engine: DatasourceEngine,
+    val credentialProfile: String,
+    val sysadmin: Boolean,
+)
+
+data class DatasourceProfileEntry(
+    val id: String,
+    val name: String,
+    val engine: String,
+    val policy: EffectiveCredentialProfilePolicyResponse,
+)
+
+data class DatasourceProfilePage(
+    val entries: List<DatasourceProfileEntry>,
+    val nextCursor: DatasourceProfileCursor?,
 )
 
 data class EffectiveCredentialProfilePolicyResponse(

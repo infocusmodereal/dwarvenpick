@@ -51,6 +51,7 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.request
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.io.ByteArrayOutputStream
 import java.time.Instant
+import java.util.UUID
 
 @SpringBootTest(
     properties = [
@@ -500,6 +501,14 @@ class DwarvenpickApplicationTests {
             .andExpect(jsonPath("$[0].credentialProfilePolicies[0].justificationMode").value("NONE"))
 
         mockMvc
+            .perform(get("/api/datasources/profile-policies").cookie(*analystSession))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.entries.length()").value(1))
+            .andExpect(jsonPath("$.entries[0].id").value("trino-warehouse"))
+            .andExpect(jsonPath("$.entries[0].policy.credentialProfile").value("analyst-ro"))
+            .andExpect(jsonPath("$.entries[0].policy.canExport").value(false))
+
+        mockMvc
             .perform(
                 post("/api/queries")
                     .with(csrf())
@@ -643,6 +652,168 @@ class DwarvenpickApplicationTests {
             .andExpect(jsonPath("$.status").value("QUEUED"))
             .andExpect(jsonPath("$.datasourceId").value("trino-warehouse"))
             .andExpect(jsonPath("$.queryHash").isString)
+    }
+
+    @Test
+    fun `profile discovery continues within a connection and respects its filter`() {
+        val admin = loginLocalUser("admin", "Admin1234!")
+        val connection =
+            datasourceRegistryService
+                .createDatasource(
+                    CreateDatasourceRequest(
+                        name = "profile discovery fixture",
+                        engine = DatasourceEngine.POSTGRESQL,
+                        host = "localhost",
+                        driverId = "postgres-default",
+                    ),
+                ).id
+        repeat(13) { index ->
+            datasourceRegistryService.upsertCredentialProfile(
+                connection,
+                "profile-${index.toString().padStart(2, '0')}",
+                UpsertCredentialProfileRequest(username = "reader", password = "test-password"),
+            )
+        }
+        val endpoint = "/api/datasources/profile-policies"
+        mockMvc
+            .perform(get(endpoint).cookie(*admin).queryParam("connection", connection))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.entries.length()").value(12))
+            .andExpect(jsonPath("$.entries[0].id").value(connection))
+            .andExpect(jsonPath("$.entries[0].policy.credentialProfile").value("profile-00"))
+            .andExpect(jsonPath("$.nextCursor.datasourceId").value(connection))
+            .andExpect(jsonPath("$.nextCursor.credentialProfile").value("profile-11"))
+        mockMvc
+            .perform(
+                get(endpoint)
+                    .cookie(*admin)
+                    .queryParam("connection", connection)
+                    .queryParam("afterDatasourceId", connection)
+                    .queryParam("afterCredentialProfile", "profile-11"),
+            ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.entries.length()").value(1))
+            .andExpect(jsonPath("$.entries[0].policy.credentialProfile").value("profile-12"))
+            .andExpect(jsonPath("$.nextCursor").doesNotExist())
+    }
+
+    @Test
+    fun `read only submission checks the effective profile and blocks scripts`() {
+        val admin = loginLocalUser("admin", "Admin1234!")
+        val analyst = loginLocalUser("analyst", "Analyst123!")
+        val endpoint = "/api/queries/read-only"
+
+        fun submit(
+            session: Array<Cookie>,
+            profile: String,
+            sql: String,
+        ) = mockMvc.perform(
+            post(endpoint)
+                .with(csrf())
+                .cookie(*session)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"datasourceId":"trino-warehouse","credentialProfile":"$profile","sql":"$sql"}"""),
+        )
+
+        submit(admin, "admin-ro", "SELECT 1").andExpect(status().isForbidden)
+        submit(analyst, "analyst-ro", "UPDATE a_table SET value = 1").andExpect(status().isForbidden)
+        submit(analyst, "analyst-ro", "SELECT 1; SELECT 2").andExpect(status().isBadRequest)
+        submit(analyst, "", "SELECT 1").andExpect(status().isBadRequest)
+    }
+
+    @Test
+    fun `single statement route enforces profile access and scopes replay to its own submissions`() {
+        val admin = loginLocalUser("admin", "Admin1234!")
+        val analyst = loginLocalUser("analyst", "Analyst123!")
+        val endpoint = "/api/queries/single-statement"
+        val key = UUID.randomUUID().toString()
+
+        fun submit(
+            session: Array<Cookie>,
+            profile: String,
+            sql: String,
+            route: String = endpoint,
+        ) = mockMvc.perform(
+            post(route)
+                .with(csrf())
+                .cookie(*session)
+                .header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """{"datasourceId":"trino-warehouse","credentialProfile":"$profile","sql":"$sql","justification":"TEST-42"}""",
+                ),
+        )
+
+        val sql = "UPDATE test_table SET value = 1"
+        submit(admin, "", sql).andExpect(status().isBadRequest)
+        submit(analyst, "admin-ro", sql).andExpect(status().isForbidden)
+        submit(analyst, "analyst-ro", sql).andExpect(status().isForbidden)
+        submit(admin, "admin-ro", "$sql; $sql").andExpect(status().isBadRequest)
+
+        val standard = submit(admin, "admin-ro", sql, "/api/queries").andExpect(status().isOk).andReturn()
+        val single = submit(admin, "admin-ro", sql).andExpect(status().isOk).andReturn()
+        val executionId = jsonPathValue(single, "$.executionId")
+        assertThat(executionId).isNotEqualTo(jsonPathValue(standard, "$.executionId"))
+        submit(admin, "admin-ro", sql).andExpect(status().isOk).andExpect(jsonPath("$.executionId").value(executionId))
+        submit(admin, "admin-ro", "UPDATE test_table SET value = 2").andExpect(status().isConflict)
+    }
+
+    @Test
+    fun `read only request key recovers only the same read only execution`() {
+        val analyst = loginLocalUser("analyst", "Analyst123!")
+        val endpoint = "/api/queries/read-only"
+        val key = UUID.randomUUID().toString()
+
+        fun submit(
+            route: String,
+            sql: String = "SELECT 1",
+        ) = mockMvc.perform(
+            post(route)
+                .with(csrf())
+                .cookie(*analyst)
+                .header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"datasourceId":"trino-warehouse","credentialProfile":"analyst-ro","sql":"$sql"}"""),
+        )
+
+        val otherRoute = submit("/api/queries/single-statement").andExpect(status().isOk).andReturn()
+        val readOnly = submit(endpoint).andExpect(status().isOk).andReturn()
+        val executionId = jsonPathValue(readOnly, "$.executionId")
+        assertThat(executionId).isNotEqualTo(jsonPathValue(otherRoute, "$.executionId"))
+        submit(endpoint).andExpect(status().isOk).andExpect(jsonPath("$.executionId").value(executionId))
+        submit(endpoint, "SELECT 2").andExpect(status().isConflict)
+    }
+
+    @Test
+    fun `read only submission uses the effective profile execution limits`() {
+        val analyst = loginLocalUser("analyst", "Analyst123!")
+        val request =
+            """
+            {"datasourceId":"trino-warehouse","credentialProfile":"analyst-ro","sql":"SELECT generate_series(1,101)"}
+            """.trimIndent()
+        val submitted =
+            mockMvc
+                .perform(
+                    post("/api/queries/read-only")
+                        .with(csrf())
+                        .cookie(*analyst)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request),
+                ).andExpect(status().isOk)
+                .andReturn()
+        val executionId = jsonPathValue(submitted, "$.executionId")
+        assertThat(waitForExecutionTerminalStatus(analyst, executionId)).isEqualTo("SUCCEEDED")
+        mockMvc
+            .perform(get("/api/queries/$executionId").cookie(*analyst))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.maxRowsPerQuery").value(2000))
+            .andExpect(jsonPath("$.maxRuntimeSeconds").value(180))
+            .andExpect(jsonPath("$.rowCount").value(101))
+            .andExpect(jsonPath("$.rowLimitReached").value(false))
+        mockMvc
+            .perform(get("/api/queries/$executionId/results").cookie(*analyst).queryParam("pageSize", "10"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.rows.length()").value(10))
+            .andExpect(jsonPath("$.nextPageToken").isString)
     }
 
     @Test

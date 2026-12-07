@@ -1,10 +1,11 @@
 export class DwarvenpickClient {
-  constructor({ baseUrl, fetchImpl = fetch }) {
+  constructor({ baseUrl, fetchImpl = fetch, maxResponseBytes }) {
     if (!baseUrl) {
       throw new Error('A dwarvenpick URL is required.');
     }
     this.baseUrl = baseUrl.replace(/\/+$/, '');
     this.fetchImpl = fetchImpl;
+    this.maxResponseBytes = maxResponseBytes;
     this.cookieJar = new CookieJar();
     this.csrfToken = null;
   }
@@ -46,6 +47,21 @@ export class DwarvenpickClient {
     return this.request('/api/datasources');
   }
 
+  async listConnectionProfiles({ connection, cursor } = {}) {
+    const params = new URLSearchParams();
+    if (connection) params.set('connection', connection);
+    if (cursor) {
+      params.set('afterDatasourceId', cursor.datasourceId);
+      params.set('afterCredentialProfile', cursor.credentialProfile);
+    }
+    return this.request(`/api/datasources/profile-policies?${params}`);
+  }
+
+  async inspectSchema(datasourceId, credentialProfile, selection) {
+    const params = new URLSearchParams({ ...selection, credentialProfile });
+    return this.request(`/api/datasources/${encodeURIComponent(datasourceId)}/schema-browser/profile?${params}`);
+  }
+
   async submitQuery(request) {
     await this.ensureCsrfToken();
     return this.request('/api/queries', {
@@ -55,8 +71,26 @@ export class DwarvenpickClient {
     });
   }
 
-  async queryStatus(executionId) {
-    return this.request(`/api/queries/${encodeURIComponent(executionId)}`);
+  async submitReadOnlyQuery(request, idempotencyKey) {
+    return this.request('/api/queries/read-only', {
+      method: 'POST',
+      csrf: true,
+      idempotencyKey,
+      body: request,
+    });
+  }
+
+  async submitSingleStatement(request, idempotencyKey) {
+    return this.request('/api/queries/single-statement', {
+      method: 'POST',
+      csrf: true,
+      idempotencyKey,
+      body: request,
+    });
+  }
+
+  async queryStatus(executionId, { signal } = {}) {
+    return this.request(`/api/queries/${encodeURIComponent(executionId)}`, { signal });
   }
 
   async cancelQuery(executionId) {
@@ -79,9 +113,12 @@ export class DwarvenpickClient {
     return this.request(`/api/queries/${encodeURIComponent(executionId)}/results${query ? `?${query}` : ''}`);
   }
 
-  async exportCsv(executionId, { headers = true } = {}) {
+  async exportCsv(executionId, { headers = true, spreadsheet = false, signal } = {}) {
     const params = new URLSearchParams();
     params.set('headers', headers ? 'true' : 'false');
+    if (spreadsheet) {
+      params.set('spreadsheet', 'true');
+    }
     const requestHeaders = {
       Accept: 'text/csv',
     };
@@ -95,14 +132,20 @@ export class DwarvenpickClient {
       {
         method: 'GET',
         headers: requestHeaders,
+        ...(signal && { signal }),
       },
     );
     this.cookieJar.storeFrom(response.headers);
 
     if (!response.ok) {
-      const responseBody = await readResponseBody(response);
+      const responseBody = await readResponseBody(response, this.maxResponseBytes);
       const message = responseErrorMessage(responseBody, response.statusText, response.status);
       throw new HttpError(message, response.status, responseBody);
+    }
+    const contentType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+    if (response.status !== 200 || contentType !== 'text/csv') {
+      await response.body?.cancel().catch(() => {});
+      throw new InvalidApiResponseError('Dwarvenpick did not return a CSV export.');
     }
     return response;
   }
@@ -114,7 +157,7 @@ export class DwarvenpickClient {
     return this.csrfToken;
   }
 
-  async request(path, { method = 'GET', body, csrf = false } = {}) {
+  async request(path, { method = 'GET', body, csrf = false, idempotencyKey, signal } = {}) {
     const headers = {
       Accept: 'application/json',
     };
@@ -128,6 +171,10 @@ export class DwarvenpickClient {
       headers['Content-Type'] = 'application/json';
     }
 
+    if (idempotencyKey) {
+      headers['Idempotency-Key'] = idempotencyKey;
+    }
+
     if (csrf) {
       const token = await this.ensureCsrfToken();
       headers[token.headerName] = token.token;
@@ -137,11 +184,12 @@ export class DwarvenpickClient {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      ...(signal && { signal }),
     });
 
     this.cookieJar.storeFrom(response.headers);
 
-    const responseBody = await readResponseBody(response);
+    const responseBody = await readResponseBody(response, this.maxResponseBytes);
 
     if (!response.ok) {
       const message = responseErrorMessage(responseBody, response.statusText, response.status);
@@ -152,11 +200,27 @@ export class DwarvenpickClient {
   }
 }
 
-async function readResponseBody(response) {
-  const responseText = await response.text();
+async function readResponseBody(response, maxBytes) {
+  const responseText = maxBytes === undefined ? await response.text() : await readBoundedText(response, maxBytes);
   const contentType = response.headers.get('content-type') || '';
   return contentType.includes('application/json') && responseText ? JSON.parse(responseText) : responseText;
 }
+
+async function readBoundedText(response, maxBytes) {
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of response.body ?? []) {
+    length += chunk.byteLength;
+    if (length > maxBytes) {
+      throw new ResponseTooLargeError();
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, length).toString('utf8');
+}
+
+export class ResponseTooLargeError extends Error {}
+export class InvalidApiResponseError extends Error {}
 
 function responseErrorMessage(responseBody, statusText, status) {
   if (responseBody && typeof responseBody === 'object') {
