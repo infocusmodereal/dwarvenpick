@@ -88,16 +88,26 @@ executable, set `command` to the installed executable's absolute path.
 
 | Tool | Use |
 | --- | --- |
-| `list_connections` | Lists the connections visible to the signed-in account and the effective profiles eligible for read-only queries. |
+| `list_connections` | Lists available connections, effective read-only profiles and their export permission. |
 | `inspect_schema` | Lists schemas for a connection, tables for a schema, or columns for a specific table. A separate search scope finds matching objects. |
-| `run_read_only_query` | Runs one statement with an explicit, effective read-only credential profile and returns a bounded preview. |
+| `run_read_only_query` | Runs one statement with an explicit read-only profile and returns the first page, execution ID and next-page token. |
+| `get_query_results` | Reads another JSON page using the execution ID and next-page token. Set `pageSize` to request up to 1,000 rows. |
+| `export_query_results` | Exports the query's stored results to a new local CSV file using the backend's export endpoint. |
 
 Read-only query execution requires Dwarvenpick v0.53.0 or later. From `list_connections`, select a connection and
 profile. Then call `run_read_only_query` with those IDs and SQL such as `SELECT 1 AS value`. Dwarvenpick applies
 the effective credential profile's execution limits and the same authorization and audit rules as the CLI.
-The preview defaults to 25 rows and accepts up to 100 rows per response. It reports whether more rows were available
-or the backend hit its row limit. If a profile requires justification, set `DWARVENPICK_JUSTIFICATION` before launching the server.
-For a response that exceeds the MCP size limit, narrow the metadata scope or select fewer columns and rows.
+If a profile requires justification, set `DWARVENPICK_JUSTIFICATION` before launching the server.
+
+The first page defaults to 25 rows and accepts up to 100. Use `get_query_results` with its `executionId` and
+`nextPageToken` as `pageToken` until the next token is null. `rowLimitReached` indicates whether the backend hit
+its execution limit. Page retrieval and export accept recent execution IDs from the current MCP session.
+If a page exceeds the MCP response size limit, request a smaller page.
+
+CSV exports use the same backend export permissions, row limit and audit trail as the CLI. The tool returns the
+absolute local path and URI of the finished file. Set `DWARVENPICK_MCP_EXPORT_DIR` in the launch environment to choose
+where files are saved. The system temporary directory is the default. Each export gets a private subdirectory.
+Set `spreadsheet: true` when opening the CSV in a spreadsheet that evaluates formulas.
 
 ## List connections
 

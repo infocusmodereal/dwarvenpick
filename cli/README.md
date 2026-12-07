@@ -152,7 +152,8 @@ dwarvenpick query \
 ## MCP server
 
 Run `dwarvenpick mcp` as a local stdio server from an MCP client. It lists available connections, inspects schema
-metadata, and runs bounded read-only queries with the signed-in account's RBAC and audit trail. See the
+metadata, and runs read-only queries with the signed-in account's RBAC and audit trail. It supports paginated
+JSON results and governed CSV exports to a local file. See the
 [MCP setup guide](https://github.com/infocusmodereal/dwarvenpick/blob/main/docs/cli.md#connect-an-mcp-client).
 
 ## Development

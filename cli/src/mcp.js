@@ -1,16 +1,23 @@
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod/v4';
 import { UsageError } from './args.js';
 import { DwarvenpickClient, HttpError, ResponseTooLargeError } from './client.js';
+import { streamCsvExport } from './query-output.js';
 import { authenticate, QueryInterruptedError, waitForQuery } from './query-session.js';
 
 const httpTimeoutMs = 15_000;
 const maxResponseBytes = 4 * 1024 * 1024;
 const maxToolResultBytes = 64 * 1024;
+const maxTrackedExecutions = 128;
 const readOnlyAnnotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: true };
 const connectionId = z.string().min(1).max(256).regex(/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/);
 const objectName = z.string().min(1).max(512);
+const executionIdInput = z.string().min(1).max(128).describe('Execution ID returned by run_read_only_query.');
 
 export function startMcpServer(config, version) {
   if (!config.username || !config.password) {
@@ -22,12 +29,13 @@ export function startMcpServer(config, version) {
 
 function createServer(config, version) {
   const server = new McpServer({ name: 'dwarvenpick', version }, { capabilities: { tools: {} } });
+  const executions = new Map();
   let authenticatedClient;
 
-  const register = (name, description, inputSchema, callback) => {
+  const register = (name, description, inputSchema, callback, annotations = readOnlyAnnotations) => {
     server.registerTool(
       name,
-      { description, inputSchema, annotations: readOnlyAnnotations },
+      { description, inputSchema, annotations },
       async (input, { mcpReq: { signal } }) => {
         let clientPromise;
         try {
@@ -57,7 +65,7 @@ function createServer(config, version) {
         engine,
         readOnlyProfiles: (credentialProfilePolicies ?? [])
           .filter(({ readOnly }) => readOnly === true)
-          .map(({ credentialProfile, justificationMode }) => ({ credentialProfile, justificationMode })),
+          .map(({ credentialProfile, justificationMode, canExport }) => ({ credentialProfile, justificationMode, canExport })),
       })),
     }),
   );
@@ -81,7 +89,7 @@ function createServer(config, version) {
 
   register(
     'run_read_only_query',
-    'Run one SQL statement with a read-only profile from list_connections. The backend applies the effective profile limits. Returns a preview of up to 100 rows.',
+    'Run one SQL statement with a read-only profile from list_connections. Execution follows the profile limits. Returns a preview, execution ID and next-page token.',
     z.strictObject({
       connection: connectionId,
       credentialProfile: z.string().trim().min(1).max(256),
@@ -106,15 +114,82 @@ function createServer(config, version) {
         throw new McpToolError(`Query finished with status ${status.status}. See execution ${executionId} in Dwarvenpick Query History.`);
       }
       signal.throwIfAborted();
-      const page = await client.queryResults(executionId, { pageSize: limit });
-      return {
-        executionId,
-        columns: page.columns,
-        rows: page.rows,
-        truncated: Boolean(page.nextPageToken || page.rowLimitReached),
-      };
+      executions.set(executionId, { rowCount: status.rowCount, maxExportRows: status.maxExportRows });
+      if (executions.size > maxTrackedExecutions) {
+        executions.delete(executions.keys().next().value);
+      }
+      return readPage(client, executionId, { pageSize: limit });
     },
   );
+
+  register(
+    'get_query_results',
+    'Read a JSON page of stored results from this MCP session. Use nextPageToken from the previous result as pageToken.',
+    z.strictObject({
+      executionId: executionIdInput,
+      pageToken: z.string().min(1).max(4096).optional(),
+      pageSize: z.number().int().min(1).max(1000).default(25),
+    }),
+    (client, { executionId, pageToken, pageSize }) => readPage(client, executionId, { pageToken, pageSize }),
+  );
+
+  register(
+    'export_query_results',
+    'Save a CSV export from this MCP session to a new local file. Dwarvenpick checks export permission and enforces its row limit.',
+    z.strictObject({
+      executionId: executionIdInput,
+      headers: z.boolean().default(true),
+      spreadsheet: z.boolean().default(false).describe('Protect formula-like values when opening the CSV in a spreadsheet.'),
+    }),
+    async (client, { executionId, headers, spreadsheet }, signal) => {
+      const { rowCount, maxExportRows } = sessionExecution(executionId);
+      const base = resolve(config.mcpExportDirectory || tmpdir());
+      await mkdir(base, { recursive: true, mode: 0o700 });
+      const directory = await mkdtemp(join(base, 'dwarvenpick-mcp-'));
+      const outputPath = join(directory, 'results.csv');
+      try {
+        await streamCsvExport(client, executionId, { headers, spreadsheet, outputPath, signal });
+        signal.throwIfAborted();
+        return { executionId, format: 'csv', rowCount, path: outputPath, uri: pathToFileURL(outputPath).href };
+      } catch (error) {
+        await rm(directory, { recursive: true, force: true });
+        if (error instanceof HttpError && error.status === 400 && maxExportRows > 0 && rowCount > maxExportRows) {
+          throw new McpToolError(`The query returned ${rowCount} rows. Dwarvenpick allows at most ${maxExportRows} rows in a CSV export.`);
+        }
+        throw error;
+      }
+    },
+    { destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  );
+
+  function sessionExecution(executionId) {
+    const execution = executions.get(executionId);
+    if (!execution) {
+      throw new McpToolError('Use a recent execution ID returned by run_read_only_query in this MCP session.');
+    }
+    return execution;
+  }
+
+  async function readPage(client, executionId, options) {
+    const { rowCount } = sessionExecution(executionId);
+    try {
+      const page = await client.queryResults(executionId, options);
+      return {
+        executionId,
+        rowCount,
+        columns: page.columns,
+        rows: page.rows,
+        nextPageToken: page.nextPageToken ?? null,
+        rowLimitReached: Boolean(page.rowLimitReached),
+        truncated: Boolean(page.nextPageToken || page.rowLimitReached),
+      };
+    } catch (error) {
+      if (error instanceof ResponseTooLargeError) {
+        throw pageTooLarge(executionId);
+      }
+      throw error;
+    }
+  }
 
   async function login() {
     const client = new DwarvenpickClient({
@@ -123,7 +198,7 @@ function createServer(config, version) {
       fetchImpl: (url, options) => fetch(url, {
         ...options,
         redirect: 'error',
-        signal: AbortSignal.timeout(httpTimeoutMs),
+        signal: options.signal ?? AbortSignal.timeout(httpTimeoutMs),
       }),
     });
     try {
@@ -140,9 +215,16 @@ function createServer(config, version) {
 
 class McpToolError extends Error {}
 
+function pageTooLarge(executionId) {
+  return new McpToolError(`Results for ${executionId} exceed the MCP response limit. Use get_query_results with a smaller pageSize or request a CSV export.`);
+}
+
 function result(data) {
   const json = JSON.stringify(data);
   if (Buffer.byteLength(json) > maxToolResultBytes) {
+    if (data.executionId && Array.isArray(data.rows)) {
+      throw pageTooLarge(data.executionId);
+    }
     throw new ResponseTooLargeError();
   }
   return { structuredContent: data, content: [{ type: 'text', text: json }] };
@@ -162,6 +244,8 @@ function toolError(error, signal) {
       401: 'Dwarvenpick authentication failed or expired. Check the configured credentials.',
       403: 'Dwarvenpick denied the request. Check connection access and the effective read-only profile.',
       404: 'The connection or endpoint was not found. Read-only query execution requires Dwarvenpick v0.53.0 or later.',
+      409: 'The query results are unavailable. Check the execution in Dwarvenpick Query History.',
+      410: 'The stored query results expired. Run the query again.',
       423: 'The connection is paused in Dwarvenpick.',
       429: 'Dwarvenpick query concurrency limit reached. Wait for running queries to complete.',
     }[error.status] ?? `Dwarvenpick returned HTTP ${error.status}.`;

@@ -93,9 +93,12 @@ export class DwarvenpickClient {
     return this.request(`/api/queries/${encodeURIComponent(executionId)}/results${query ? `?${query}` : ''}`);
   }
 
-  async exportCsv(executionId, { headers = true } = {}) {
+  async exportCsv(executionId, { headers = true, spreadsheet = false, signal } = {}) {
     const params = new URLSearchParams();
     params.set('headers', headers ? 'true' : 'false');
+    if (spreadsheet) {
+      params.set('spreadsheet', 'true');
+    }
     const requestHeaders = {
       Accept: 'text/csv',
     };
@@ -109,12 +112,13 @@ export class DwarvenpickClient {
       {
         method: 'GET',
         headers: requestHeaders,
+        ...(signal && { signal }),
       },
     );
     this.cookieJar.storeFrom(response.headers);
 
     if (!response.ok) {
-      const responseBody = await readResponseBody(response);
+      const responseBody = await readResponseBody(response, this.maxResponseBytes);
       const message = responseErrorMessage(responseBody, response.statusText, response.status);
       throw new HttpError(message, response.status, responseBody);
     }
