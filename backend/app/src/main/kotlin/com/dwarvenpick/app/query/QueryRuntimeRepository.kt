@@ -177,9 +177,8 @@ class QueryRuntimeRepository(
     ) = queryResultPersistenceRepository.finalizeSucceededExecution(update, finalPage)
 
     @Transactional
-    fun finalizeWithoutResults(update: QueryRuntimeExecutionUpdate) {
+    fun finalizeWithoutResults(update: QueryRuntimeExecutionUpdate): Boolean =
         queryResultPersistenceRepository.finalizeWithoutResults(update)
-    }
 
     fun find(executionId: String): PersistedQueryRuntimeRecord? =
         try {

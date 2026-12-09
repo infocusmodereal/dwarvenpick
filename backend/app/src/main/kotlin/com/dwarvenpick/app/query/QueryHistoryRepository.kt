@@ -172,7 +172,7 @@ class QueryHistoryRepository(
         namedParameterJdbcTemplate.update("DELETE FROM query_history", emptyMap<String, Any>())
     }
 
-    private fun findByExecutionId(executionId: String): QueryHistoryRecord? =
+    internal fun findByExecutionId(executionId: String): QueryHistoryRecord? =
         try {
             namedParameterJdbcTemplate.queryForObject(
                 """

@@ -36,6 +36,8 @@ import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import javax.sql.DataSource
 
 @SpringBootTest(
@@ -85,6 +87,9 @@ class QueryAdmissionPostgresTests {
 
     @Autowired
     private lateinit var queryHistoryRepository: QueryHistoryRepository
+
+    @Autowired
+    private lateinit var queryCancellationStore: QueryCancellationStore
 
     @Autowired
     private lateinit var persistedQueryResultAccessService: PersistedQueryResultAccessService
@@ -257,6 +262,7 @@ class QueryAdmissionPostgresTests {
                 queryExecutionLimitPolicy = queryExecutionLimitPolicy,
                 queryHistoryRepository = queryHistoryRepository,
                 queryRuntimeRepository = queryRuntimeRepository,
+                queryCancellationStore = queryCancellationStore,
                 queryAdmissionService = queryAdmissionService,
                 persistedQueryResultAccessService = persistedQueryResultAccessService,
                 applicationInstanceId = applicationInstanceId,
@@ -418,6 +424,48 @@ class QueryAdmissionPostgresTests {
     }
 
     @Test
+    fun `cancel waits for the terminal state history and audit under a runtime row lock`() {
+        val actor = "blocked-cancel-user"
+        val datasourceId = registerPostgresDatasource()
+        val submitted =
+            queryExecutionManager.submitQuery(
+                actor = actor,
+                ipAddress = "127.0.0.1",
+                request = QueryExecutionRequest(datasourceId = datasourceId, sql = "select pg_sleep(10)"),
+                policy = defaultPolicy(),
+            )
+        val executionId = submitted.executionId
+        waitForStatus(queryExecutionManager, actor, executionId, QueryExecutionStatus.RUNNING)
+
+        Executors.newSingleThreadExecutor().use { executor ->
+            dataSource.connection.use { blocker ->
+                blocker.autoCommit = false
+                try {
+                    blocker
+                        .prepareStatement(
+                            "SELECT execution_id FROM query_runtime_executions WHERE execution_id = ? FOR UPDATE",
+                        ).use { statement ->
+                            statement.setString(1, executionId)
+                            statement.executeQuery().use { result -> assertThat(result.next()).isTrue() }
+                        }
+                    val cancellation =
+                        executor.submit<QueryCancelResponse> {
+                            queryExecutionManager.cancelQuery(actor, isSystemAdmin = false, executionId)
+                        }
+                    assertThrows<TimeoutException> { cancellation.get(1500, TimeUnit.MILLISECONDS) }
+                    assertThat(activeExecutions(actor).map { it.executionId }).containsExactly(executionId)
+
+                    blocker.rollback()
+                    assertThat(cancellation.get(5, TimeUnit.SECONDS).status).isEqualTo(QueryExecutionStatus.CANCELED.name)
+                    assertCancellationPersisted(actor, executionId)
+                } finally {
+                    blocker.rollback()
+                }
+            }
+        }
+    }
+
+    @Test
     fun `remote cancel is observed once by the owning manager`() {
         val datasourceId = registerPostgresDatasource()
         val actor = "remote-cancel-user"
@@ -441,6 +489,7 @@ class QueryAdmissionPostgresTests {
             assertThat(
                 queryExecutionManager.getExecutionStatus(actor, isSystemAdmin = false, submitted.executionId).status,
             ).isEqualTo(QueryExecutionStatus.CANCELED.name)
+            assertCancellationPersisted(actor, submitted.executionId)
             assertThat(observationCount(RemoteQueryControlAction.CANCEL)).isEqualTo(initialObservations + 1)
             queryExecutionManager.pollRemoteControlRequests()
             assertThat(observationCount(RemoteQueryControlAction.CANCEL)).isEqualTo(initialObservations + 1)
@@ -557,6 +606,27 @@ class QueryAdmissionPostgresTests {
         return connection
     }
 
+    private fun assertCancellationPersisted(
+        actor: String,
+        executionId: String,
+    ) {
+        assertThat(activeExecutions(actor)).isEmpty()
+        assertThat(queryRuntimeRepository.findMetadata(executionId)?.status).isEqualTo(QueryExecutionStatus.CANCELED)
+        assertThat(queryHistoryRepository.findByExecutionId(executionId)?.status).isEqualTo(QueryExecutionStatus.CANCELED)
+        val terminalEvents =
+            authAuditEventStore
+                .query(
+                    type = "query.execute",
+                    actor = null,
+                    outcome = "canceled",
+                    from = null,
+                    to = null,
+                    limit = 10,
+                    actorExact = actor,
+                ).filter { it.details["executionId"] == executionId }
+        assertThat(terminalEvents).hasSize(1)
+    }
+
     private fun activeExecutions(actor: String): List<PersistedQueryRuntimeMetadataRecord> =
         queryRuntimeRepository.listActiveMetadata(
             actor = actor,
@@ -611,6 +681,7 @@ class QueryAdmissionPostgresTests {
             queryExecutionLimitPolicy = queryExecutionLimitPolicy,
             queryHistoryRepository = queryHistoryRepository,
             queryRuntimeRepository = queryRuntimeRepository,
+            queryCancellationStore = queryCancellationStore,
             queryAdmissionService = queryAdmissionService,
             persistedQueryResultAccessService = persistedQueryResultAccessService,
             applicationInstanceId = requesterInstanceId,

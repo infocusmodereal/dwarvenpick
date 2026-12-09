@@ -91,20 +91,21 @@ class QueryResultPersistenceRepository(
     }
 
     @Transactional
-    fun finalizeWithoutResults(update: QueryRuntimeExecutionUpdate) {
+    fun finalizeWithoutResults(update: QueryRuntimeExecutionUpdate): Boolean {
         val current = lockExecution(update.executionId)
         if (current.ownerInstanceId != update.ownerInstanceId) {
             throw QueryRuntimeWriteRejectedException("Execution is owned by another backend.")
         }
         if (current.status in terminalStatuses && current.status == update.status) {
             deleteResultPages(update.executionId)
-            return
+            return false
         }
         if (current.status !in activeStatuses || current.ownerInstanceId != update.ownerInstanceId) {
             throw QueryRuntimeWriteRejectedException("Execution '${update.executionId}' is no longer writable by this backend.")
         }
         deleteResultPages(update.executionId)
         updateExecutionMetadata(update.copy(rowCount = 0, columnCount = 0, columns = emptyList()))
+        return true
     }
 
     @Transactional
