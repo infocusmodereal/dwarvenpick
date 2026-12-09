@@ -127,6 +127,7 @@ private data class QueryExecutionRecord(
     @Volatile var activeConnection: Connection?,
     @Volatile var writeMayHaveRun: Boolean = false,
     @Volatile var operationalCleanupFailed: Boolean = false,
+    @Volatile var cancellationMessage: String? = null,
     @Volatile var executionFuture: Future<*>?,
     val legacyCancelCheckGate: LegacyCancelCheckGate,
     val lifecycleLock: Any = Any(),
@@ -141,6 +142,7 @@ class QueryExecutionManager(
     private val queryExecutionLimitPolicy: QueryExecutionLimitPolicy,
     private val queryHistoryRepository: QueryHistoryRepository,
     private val queryRuntimeRepository: QueryRuntimeRepository,
+    private val queryCancellationStore: QueryCancellationStore,
     private val queryAdmissionService: QueryAdmissionService,
     private val persistedQueryResultAccessService: PersistedQueryResultAccessService,
     private val applicationInstanceId: ApplicationInstanceId,
@@ -371,41 +373,12 @@ class QueryExecutionManager(
             )
         }
 
-        record.cancelRequested = true
-        if (record.status == QueryExecutionStatus.QUEUED) {
-            record.executionFuture?.cancel(true)
-            markCanceled(record, "Query canceled before execution started.")
-            auditExecution(
-                record = record,
-                type = "query.cancel",
-                outcome = "canceled",
-                details = mapOf("executionId" to record.executionId),
-            )
-            meterRegistry
-                .counter(
-                    "dwarvenpick.query.cancel.total",
-                    "datasourceId",
-                    record.datasourceId,
-                ).increment()
-            return QueryCancelResponse(
-                executionId = record.executionId,
-                status = record.status.name,
-                message = record.message,
-                canceledAt = Instant.now().toString(),
-            )
-        }
-
-        runCatching { record.activeStatement?.cancel() }
-        val graceDelayMs = queryExecutionProperties.cancelGracePeriodMs.coerceAtLeast(0)
-        if (graceDelayMs > 0) {
-            Thread.sleep(graceDelayMs.coerceAtMost(1000))
-        }
-        closeActiveConnection(record)
-        record.executionFuture?.cancel(true)
-
-        if (record.status == QueryExecutionStatus.RUNNING) {
-            markCanceled(record, "Query canceled by user request.")
-        }
+        stopExecution(
+            record = record,
+            message = "Query canceled by user request.",
+            queuedMessage = "Query canceled before execution started.",
+            graceDelayMs = queryExecutionProperties.cancelGracePeriodMs.coerceIn(0, 1000),
+        )
 
         auditExecution(
             record = record,
@@ -450,37 +423,11 @@ class QueryExecutionManager(
             )
         }
 
-        record.cancelRequested = true
-        if (record.status == QueryExecutionStatus.QUEUED) {
-            record.executionFuture?.cancel(true)
-            markCanceled(record, "Query killed before execution started.")
-            auditExecution(
-                record = record,
-                type = "query.kill",
-                outcome = "killed",
-                details = mapOf("executionId" to record.executionId),
-            )
-            meterRegistry
-                .counter(
-                    "dwarvenpick.query.kill.total",
-                    "datasourceId",
-                    record.datasourceId,
-                ).increment()
-            return QueryKillResponse(
-                executionId = record.executionId,
-                status = record.status.name,
-                message = record.message,
-                killedAt = Instant.now().toString(),
-            )
-        }
-
-        runCatching { record.activeStatement?.cancel() }
-        closeActiveConnection(record)
-        record.executionFuture?.cancel(true)
-
-        if (record.status == QueryExecutionStatus.RUNNING) {
-            markCanceled(record, "Query killed by admin request.")
-        }
+        stopExecution(
+            record = record,
+            message = "Query killed by admin request.",
+            queuedMessage = "Query killed before execution started.",
+        )
 
         auditExecution(
             record = record,
@@ -746,7 +693,7 @@ class QueryExecutionManager(
     fun refreshExecutionHeartbeats() {
         val now = Instant.now()
         executions.forEach { (executionId, record) ->
-            if (record.status in terminalStatuses() || record.executionFuture?.isDone != false) {
+            if (record.status in terminalStatuses() || (record.executionFuture?.isDone != false && record.cancellationMessage == null)) {
                 return@forEach
             }
             runCatching {
@@ -765,6 +712,10 @@ class QueryExecutionManager(
 
         val removableExecutionIds = mutableListOf<String>()
         executions.forEach { (executionId, record) ->
+            if (record.status !in terminalStatuses() && record.cancellationMessage != null && record.executionFuture?.isDone != false) {
+                virtualExecutor.execute { retryCancellation(record) }
+                return@forEach
+            }
             if (record.status == QueryExecutionStatus.RUNNING) {
                 val startedAt = record.startedAt
                 if (startedAt != null) {
@@ -839,10 +790,8 @@ class QueryExecutionManager(
             gracePeriodSeconds,
         )
         inFlightExecutions.forEach { record ->
-            record.cancelRequested = true
-            runCatching { record.activeStatement?.cancel() }
-            closeActiveConnection(record)
-            record.executionFuture?.cancel(true)
+            requestCancellation(record, "Query canceled due to service shutdown.")
+            interruptExecution(record)
         }
 
         val shutdownDeadline = Instant.now().plusSeconds(gracePeriodSeconds.toLong())
@@ -859,7 +808,7 @@ class QueryExecutionManager(
 
         executions.values.forEach { record ->
             if (record.status == QueryExecutionStatus.QUEUED || record.status == QueryExecutionStatus.RUNNING) {
-                markCanceled(record, "Query canceled due to service shutdown.")
+                retryCancellation(record)
                 closeRuntimeResources(record)
             }
         }
@@ -870,7 +819,7 @@ class QueryExecutionManager(
     private fun executeQueuedQuery(record: QueryExecutionRecord) {
         try {
             if (record.cancelRequested) {
-                markCanceled(record, "Query canceled before execution started.")
+                finishCancellationOffWorker(record, "Query canceled before execution started.")
                 return
             }
 
@@ -901,13 +850,7 @@ class QueryExecutionManager(
                     ),
             )
         } catch (ex: QueryCanceledException) {
-            markCanceled(record, "Query canceled.")
-            auditExecution(
-                record = record,
-                type = "query.execute",
-                outcome = "canceled",
-                details = mapOf("executionId" to record.executionId),
-            )
+            finishCancellationOffWorker(record, "Query canceled.")
         } catch (ex: QueryRuntimeLimitException) {
             markFailed(record, ex.message ?: "Query exceeded runtime limit.")
             meterRegistry
@@ -968,13 +911,7 @@ class QueryExecutionManager(
                 return
             }
             if (record.cancelRequested || Thread.currentThread().isInterrupted) {
-                markCanceled(record, "Query canceled.")
-                auditExecution(
-                    record = record,
-                    type = "query.execute",
-                    outcome = "canceled",
-                    details = mapOf("executionId" to record.executionId),
-                )
+                finishCancellationOffWorker(record, "Query canceled.")
             } else {
                 markFailed(
                     record,
@@ -1720,23 +1657,60 @@ class QueryExecutionManager(
         )
     }
 
-    private fun markCanceled(
+    private fun requestCancellation(
+        record: QueryExecutionRecord,
+        message: String,
+        queuedMessage: String = message,
+    ) {
+        synchronized(record.lifecycleLock) {
+            if (record.status in terminalStatuses() || record.cancellationMessage != null) {
+                return
+            }
+            record.cancelRequested = true
+            record.cancellationMessage = if (record.status == QueryExecutionStatus.QUEUED) queuedMessage else message
+        }
+    }
+
+    private fun finishCancellationOffWorker(
         record: QueryExecutionRecord,
         message: String,
     ) {
+        requestCancellation(record, message)
+        // The execution future can be interrupted while the worker is unwinding JDBC.
+        virtualExecutor.execute { retryCancellation(record) }
+    }
+
+    private fun retryCancellation(record: QueryExecutionRecord) {
+        runCatching { markCanceled(record) }
+            .onFailure { logger.warn("Query cancellation persistence failed for executionId={}", record.executionId, it) }
+    }
+
+    private fun markCanceled(record: QueryExecutionRecord) {
         synchronized(record.lifecycleLock) {
+            val reason = record.cancellationMessage ?: return
             if (record.status in terminalStatuses()) {
                 return
             }
-            record.status = QueryExecutionStatus.CANCELED
-            record.cancelRequested = true
-            record.errorSummary = null
-            record.message =
-                if (record.writeMayHaveRun) "$message $UNCERTAIN_WRITE_OUTCOME_MESSAGE" else message
-            record.completedAt = Instant.now()
+            val completedAt = Instant.now()
+            val message = if (record.writeMayHaveRun) "$reason $UNCERTAIN_WRITE_OUTCOME_MESSAGE" else reason
+            val completion =
+                queryCancellationStore.finish(
+                    record.toRuntimeUpdate(QueryExecutionStatus.CANCELED, message, completedAt).copy(errorSummary = null),
+                    record.toHistoryRecord().copy(
+                        status = QueryExecutionStatus.CANCELED,
+                        message = message,
+                        errorSummary = null,
+                        rowCount = 0,
+                        columnCount = 0,
+                        completedAt = completedAt,
+                    ),
+                    executionAuditEvent(record, "query.execute", "canceled", emptyMap()),
+                )
             clearBufferedResults(record)
-            queryRuntimeRepository.finalizeWithoutResults(record.toRuntimeUpdate())
-            syncHistoryOnly(record)
+            record.errorSummary = completion.errorSummary
+            record.message = completion.message
+            record.completedAt = completion.completedAt
+            record.status = QueryExecutionStatus.CANCELED
         }
         publishEvent(record, record.message)
         recordExecutionOutcomeMetric(record, "canceled")
@@ -1745,7 +1719,7 @@ class QueryExecutionManager(
             record.executionId,
             record.actor,
             record.datasourceId,
-            message,
+            record.message,
         )
     }
 
@@ -1891,20 +1865,42 @@ class QueryExecutionManager(
         record: QueryExecutionRecord,
         request: RemoteQueryControlRequest,
     ) {
-        if (record.status in terminalStatuses()) {
-            return
-        }
-        record.cancelRequested = true
-        runCatching { record.activeStatement?.cancel() }
-        closeActiveConnection(record)
-        record.executionFuture?.cancel(true)
-        if (record.status !in terminalStatuses()) {
-            val message =
-                when (request.action) {
-                    RemoteQueryControlAction.CANCEL -> "Query canceled by a remote backend request."
-                    RemoteQueryControlAction.KILL -> "Query killed by a remote admin request."
+        val message =
+            when (request.action) {
+                RemoteQueryControlAction.CANCEL -> "Query canceled by a remote backend request."
+                RemoteQueryControlAction.KILL -> "Query killed by a remote admin request."
+            }
+        runCatching { stopExecution(record, message) }
+            .onFailure { logger.warn("Remote query cancellation failed for executionId={}", record.executionId, it) }
+    }
+
+    private fun stopExecution(
+        record: QueryExecutionRecord,
+        message: String,
+        queuedMessage: String = message,
+        graceDelayMs: Long = 0,
+    ) {
+        requestCancellation(record, message, queuedMessage)
+        interruptExecution(record, graceDelayMs)
+        markCanceled(record)
+    }
+
+    private fun interruptExecution(
+        record: QueryExecutionRecord,
+        graceDelayMs: Long = 0,
+    ) {
+        try {
+            if (record.status == QueryExecutionStatus.RUNNING) {
+                runCatching { record.activeStatement?.cancel() }
+                if (graceDelayMs > 0) {
+                    Thread.sleep(graceDelayMs)
                 }
-            markCanceled(record, message)
+            }
+        } finally {
+            closeActiveConnection(record)
+            if (record.status !in terminalStatuses()) {
+                record.executionFuture?.cancel(true)
+            }
         }
     }
 
@@ -2060,6 +2056,15 @@ class QueryExecutionManager(
         outcome: String,
         details: Map<String, Any?>,
     ) {
+        authAuditLogger.log(executionAuditEvent(record, type, outcome, details))
+    }
+
+    private fun executionAuditEvent(
+        record: QueryExecutionRecord,
+        type: String,
+        outcome: String,
+        details: Map<String, Any?>,
+    ): AuthAuditEvent {
         val enrichedDetails =
             details
                 .toMutableMap()
@@ -2071,46 +2076,42 @@ class QueryExecutionManager(
                         putIfAbsent("justification", record.justification)
                     }
                 }
-        authAuditLogger.log(
-            AuthAuditEvent(
-                type = type,
-                actor = record.actor,
-                outcome = outcome,
-                ipAddress = record.ipAddress,
-                details = enrichedDetails,
-            ),
+        return AuthAuditEvent(
+            type = type,
+            actor = record.actor,
+            outcome = outcome,
+            ipAddress = record.ipAddress,
+            details = enrichedDetails,
         )
     }
 
     private fun syncHistoryOnly(record: QueryExecutionRecord) {
-        saveHistory(record)
+        queryHistoryRepository.save(record.toHistoryRecord())
     }
 
-    private fun saveHistory(record: QueryExecutionRecord) {
-        val terminal = record.status in terminalStatuses()
-        queryHistoryRepository.save(
-            QueryHistoryRecord(
-                executionId = record.executionId,
-                actor = record.actor,
-                datasourceId = record.datasourceId,
-                credentialProfile = record.credentialProfile,
-                defaultSchema = record.defaultSchema,
-                justification = record.justification,
-                queryHash = record.queryHash,
-                queryText = record.sql,
-                queryTextRedacted = false,
-                status = record.status,
-                message = record.message,
-                errorSummary = record.errorSummary,
-                rowCount = if (terminal) record.resultBuffer.totalRowCount() else 0,
-                columnCount = if (terminal) record.resultBuffer.columns().size else 0,
-                rowLimitReached = record.rowLimitReached,
-                maxRowsPerQuery = record.maxRowsPerQuery,
-                maxRuntimeSeconds = record.maxRuntimeSeconds,
-                submittedAt = record.submittedAt,
-                startedAt = record.startedAt,
-                completedAt = record.completedAt,
-            ),
+    private fun QueryExecutionRecord.toHistoryRecord(): QueryHistoryRecord {
+        val terminal = status in terminalStatuses()
+        return QueryHistoryRecord(
+            executionId = executionId,
+            actor = actor,
+            datasourceId = datasourceId,
+            credentialProfile = credentialProfile,
+            defaultSchema = defaultSchema,
+            justification = justification,
+            queryHash = queryHash,
+            queryText = sql,
+            queryTextRedacted = false,
+            status = status,
+            message = message,
+            errorSummary = errorSummary,
+            rowCount = if (terminal) resultBuffer.totalRowCount() else 0,
+            columnCount = if (terminal) resultBuffer.columns().size else 0,
+            rowLimitReached = rowLimitReached,
+            maxRowsPerQuery = maxRowsPerQuery,
+            maxRuntimeSeconds = maxRuntimeSeconds,
+            submittedAt = submittedAt,
+            startedAt = startedAt,
+            completedAt = completedAt,
         )
     }
 
