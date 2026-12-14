@@ -41,7 +41,7 @@ node ./bin/dwarvenpick.js --help
 
 ## Configure
 
-Every option can be passed as a flag or as an environment variable:
+Use these environment variables to set defaults for common options:
 
 ```bash
 export DWARVENPICK_URL=http://localhost:3000
@@ -101,6 +101,10 @@ CSV output uses the backend export endpoint rather than reconstructing a file fr
 profile used by the execution must allow export, and the server CSV row cap is enforced. The CLI reports the completed
 row count and cap before download unless `--quiet` is set. Table and JSON output remain paginated.
 
+If a server row, buffer-size, or cell-size limit truncates the results, `query` and `run` withhold the output and
+exit nonzero by default. The query already ran. Check Query History before retrying a write. Pass `--allow-partial`
+to output the available results in any format. The CLI warns on stderr even with `--quiet`.
+
 Use a specific credential profile:
 
 ```bash
@@ -133,7 +137,7 @@ dwarvenpick query \
 ## Query behavior
 
 - The CLI submits the query and polls until it reaches a terminal state.
-- Results are fetched through the paginated results API and streamed to the selected output as pages arrive.
+- Table and JSON results stream as pages arrive. CSV results stream from the governed export endpoint.
 - `--page-size` controls each results request and is capped at `1000`.
 - Output formats are `table`, `json`, and `csv`.
 - `table` output is rendered per page with repeated headers; prefer `json` or `csv` for large result exports.

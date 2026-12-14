@@ -119,7 +119,7 @@ requests backend cancellation.
 
 Once the query succeeds, use `get_query_results` with its `executionId` and pass each returned
 `nextPageToken` back as `pageToken` until the token is null. Pages default to 25 rows and accept up to 1,000.
-`rowLimitReached` indicates whether execution hit its row limit. Status, wait, cancel, results and export use
+`rowLimitReached` indicates whether a server limit truncated the results. Status, wait, cancel, results and export use
 recent execution IDs tracked in the current MCP session. If a page exceeds the response size limit,
 request a smaller page.
 
@@ -168,6 +168,10 @@ dwarvenpick run \
 CSV output is streamed from the governed backend `/export.csv` endpoint. The exact credential profile must allow
 export, and the backend CSV row cap applies. Unless `--quiet` is set, the CLI prints the completed row count and
 reported cap before download. Table and JSON output continue to use paginated result retrieval.
+
+If a server row, buffer-size, or cell-size limit truncates the results, `query` and `run` withhold the output and
+exit nonzero by default. The query already ran. Check Query History before retrying a write. Pass `--allow-partial`
+to output the available results in any format. The CLI warns on stderr even with `--quiet`.
 
 Use a credential profile override:
 
