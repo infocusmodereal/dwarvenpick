@@ -656,7 +656,7 @@ class QueryExecutionManager(
     fun refreshExecutionHeartbeats() {
         val now = Instant.now()
         executions.forEach { (executionId, record) ->
-            if (record.status.isTerminal || record.executionFuture?.isDone != false) {
+            if (record.status.isTerminal || (record.executionFuture?.isDone != false && !record.awaitingCompletion)) {
                 return@forEach
             }
             runCatching {

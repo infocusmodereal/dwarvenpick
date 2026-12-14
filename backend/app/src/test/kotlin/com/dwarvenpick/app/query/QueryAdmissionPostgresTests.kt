@@ -28,6 +28,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
+import org.springframework.test.util.ReflectionTestUtils
 import org.springframework.transaction.PlatformTransactionManager
 import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.junit.jupiter.Container
@@ -39,6 +40,7 @@ import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import javax.sql.DataSource
@@ -595,15 +597,22 @@ class QueryAdmissionPostgresTests {
             val id =
                 try {
                     val submitted = manager.submitQuery(actor, null, request, policy, idempotencyKey = "retry", actorId = actor)
+                    val executions = ReflectionTestUtils.getField(manager, "executions") as Map<*, *>
+                    val execution = requireNotNull(executions[submitted.executionId])
+                    val worker = ReflectionTestUtils.getField(execution, "executionFuture") as Future<*>
+                    worker.get(10, TimeUnit.SECONDS)
                     val warning = "Query completion persistence failed for executionId=${submitted.executionId}"
-                    val deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos()
-                    while (!output.all.contains(warning) && System.nanoTime() < deadline) Thread.sleep(25)
                     assertThat(auditFailures.count()).isGreaterThan(initialAuditFailures)
                     val completionWarning = output.all.lineSequence().firstOrNull { it.contains(warning) }
                     assertThat(completionWarning)
                         .contains("$warning exceptionType=DataIntegrityViolationException")
                         .doesNotContain(actor, "Failing row contains", "INSERT INTO auth_audit_events")
-                    assertThat(queryRuntimeRepository.findMetadata(submitted.executionId)?.status).isEqualTo(QueryExecutionStatus.RUNNING)
+                    val runtime = requireNotNull(queryRuntimeRepository.findMetadata(submitted.executionId))
+                    val recoveryCutoff = Instant.now().minusSeconds(30)
+                    queryRuntimeRepository.updateHeartbeat(runtime.executionId, runtime.ownerInstanceId, recoveryCutoff.minusSeconds(1))
+                    manager.refreshExecutionHeartbeats()
+                    assertThat(queryExecutionStore.recoverStaleExecutions(recoveryCutoff)).isZero()
+                    assertThat(queryRuntimeRepository.findMetadata(runtime.executionId)?.status).isEqualTo(QueryExecutionStatus.RUNNING)
                     assertThat(queryHistoryRepository.findByExecutionId(submitted.executionId)?.status)
                         .isEqualTo(QueryExecutionStatus.RUNNING)
                     assertThat(queryRuntimeRepository.countResultPages(submitted.executionId)).isZero()
