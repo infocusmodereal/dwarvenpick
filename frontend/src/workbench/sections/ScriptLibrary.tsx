@@ -10,7 +10,12 @@ import {
     IconGlyph,
     LabeledActionButton
 } from '../components/WorkbenchIcons';
-import type { ResourceScriptSummaryResponse } from '../types';
+import type {
+    ResourceEditorConflict,
+    ResourceOpenRequest,
+    ResourceScriptResponse,
+    ResourceScriptSummaryResponse
+} from '../types';
 
 type Script = ResourceScriptSummaryResponse;
 
@@ -36,7 +41,13 @@ export type ScriptLibraryProps = {
     onSeedFromActiveTab: (folderPath?: string) => void;
     canSeedFromActiveTab: boolean;
     activeTabLabel: string;
-    onOpenResource: (resource: Script, runImmediately: boolean) => void;
+    onOpenResource: (request: ResourceOpenRequest) => void;
+    openingResource: boolean;
+    resourcePreview: ResourceScriptResponse | null;
+    resourceEditorConflict: ResourceEditorConflict | null;
+    resolveResourceDatasourceId: (resource: Script) => string;
+    onUseResourceEditorVersion: (conflict: ResourceEditorConflict) => void;
+    onCancelResourceOpen: () => void;
     onEditResource: (resource: Script) => void;
     onDuplicateResource: (resource: Script) => void;
     onDeleteResource: (resourceId: string) => void;
@@ -86,6 +97,12 @@ export default function ScriptLibrary({
     canSeedFromActiveTab,
     activeTabLabel,
     onOpenResource,
+    openingResource,
+    resourcePreview,
+    resourceEditorConflict,
+    resolveResourceDatasourceId,
+    onUseResourceEditorVersion,
+    onCancelResourceOpen,
     onEditResource,
     onDuplicateResource,
     onDeleteResource
@@ -98,6 +115,7 @@ export default function ScriptLibrary({
     const folderLocation = useRef<HTMLSpanElement>(null);
     const pageTitle = useRef<HTMLHeadingElement>(null);
     const tableWrap = useRef<HTMLDivElement>(null);
+    const conflictActions = useRef<HTMLDivElement>(null);
     const focusLocation = useRef(false);
     const searching = Boolean(resourceSearchInput.trim());
     const { folders, scripts: visibleScripts } = useMemo(
@@ -132,6 +150,10 @@ export default function ScriptLibrary({
         setFolder(next);
     };
     const selected = visibleScripts.find((script) => script.resourceId === selectedId);
+    const visibleSelectionId = hidden ? undefined : selected?.resourceId;
+    useLayoutEffect(() => {
+        if (visibleSelectionId) return onCancelResourceOpen;
+    }, [visibleSelectionId, onCancelResourceOpen]);
     const extraFilterCount = [
         resourceTagFilter.trim(),
         resourceGroupFilter,
@@ -142,6 +164,40 @@ export default function ScriptLibrary({
         value: id,
         label: name
     }));
+    const fullPreview =
+        resourcePreview &&
+        selected?.resourceId === resourcePreview.resourceId &&
+        selected.currentRevision === resourcePreview.currentRevision
+            ? resourcePreview
+            : null;
+    const previewSql = fullPreview?.sql ?? selected?.sqlPreview ?? '';
+    const datasourceId = selected ? resolveResourceDatasourceId(selected) : '';
+    const displayConnection = (id: string) =>
+        resourceDatasourceOptions.find((connection) => connection.id === id)?.name ??
+        (id || 'No connection selected');
+    const conflict =
+        resourceEditorConflict &&
+        selected?.resourceId === resourceEditorConflict.resourceId &&
+        selected.currentRevision === resourceEditorConflict.revision
+            ? resourceEditorConflict
+            : null;
+    const conflictVerb = conflict?.runImmediately ? 'Run' : 'Open';
+    const savedVersionAction = `${conflictVerb} saved revision`;
+    const editorVersionAction = `${conflictVerb} editor version`;
+    useLayoutEffect(() => {
+        if (conflict) conflictActions.current?.focus();
+    }, [conflict]);
+    const requestOpen = (runImmediately: boolean, useSavedVersion = false) => {
+        if (selected) {
+            onOpenResource({
+                summary: selected,
+                sql: previewSql,
+                datasourceId,
+                runImmediately,
+                useSavedVersion
+            });
+        }
+    };
     const closeDetails = () => {
         setSelectedId('');
         selectedTrigger.current?.focus();
@@ -440,19 +496,26 @@ export default function ScriptLibrary({
                             onClose={closeDetails}
                         >
                             <div className="history-detail-actions script-detail-actions">
-                                <LabeledActionButton
-                                    icon="file-text"
-                                    label="Open in editor"
-                                    title="Open in editor"
-                                    onClick={() => onOpenResource(selected, false)}
-                                />
-                                <LabeledActionButton
-                                    icon="play"
-                                    label="Run"
-                                    title="Run script"
-                                    onClick={() => onOpenResource(selected, true)}
-                                    disabled={!selected.permissions.canExecute}
-                                />
+                                {!conflict && (
+                                    <>
+                                        <LabeledActionButton
+                                            icon="file-text"
+                                            label="Open in editor"
+                                            title="Open in editor"
+                                            onClick={() => requestOpen(false)}
+                                            disabled={openingResource}
+                                        />
+                                        <LabeledActionButton
+                                            icon="play"
+                                            label="Run"
+                                            title="Run script"
+                                            onClick={() => requestOpen(true)}
+                                            disabled={
+                                                openingResource || !selected.permissions.canExecute
+                                            }
+                                        />
+                                    </>
+                                )}
                                 <HistoryDisclosure
                                     label="More actions"
                                     end
@@ -483,11 +546,14 @@ export default function ScriptLibrary({
                                     )}
                                 </HistoryDisclosure>
                             </div>
-                            <h4 className="script-preview-label">SQL preview</h4>
+                            <h4 className="script-preview-label">
+                                {conflict ? 'Saved SQL' : 'SQL preview'}
+                            </h4>
                             <pre className="history-detail-sql">
-                                {selected.sqlPreview || 'Empty script'}
-                                {selected.sqlPreview &&
-                                selected.sqlLength > selected.sqlPreview.length
+                                {previewSql || 'Empty script'}
+                                {!fullPreview &&
+                                previewSql &&
+                                selected.sqlLength > previewSql.length
                                     ? '…'
                                     : ''}
                             </pre>
@@ -499,14 +565,10 @@ export default function ScriptLibrary({
                                     </div>
                                 )}
                                 <div>
-                                    <dt>Connection</dt>
-                                    <dd>
-                                        {connections.find(
-                                            ({ value }) => value === selected.datasourceId
-                                        )?.label ??
-                                            selected.datasourceId ??
-                                            'No fixed connection'}
-                                    </dd>
+                                    <dt>
+                                        {selected.datasourceId ? 'Connection' : 'Run connection'}
+                                    </dt>
+                                    <dd>{displayConnection(datasourceId)}</dd>
                                 </div>
                                 <div>
                                     <dt>Revision</dt>
@@ -521,6 +583,55 @@ export default function ScriptLibrary({
                                     </div>
                                 )}
                             </dl>
+                            {conflict && (
+                                <>
+                                    <InlineNotice tone="info">
+                                        The open editor tab differs from the saved script. The saved
+                                        version opens in a separate local tab.
+                                    </InlineNotice>
+                                    <h4 className="script-preview-label">Editor SQL</h4>
+                                    <pre className="history-detail-sql">
+                                        {conflict.editor.queryText || 'Empty script'}
+                                    </pre>
+                                    <dl className="history-detail-fields">
+                                        <div>
+                                            <dt>Editor connection</dt>
+                                            <dd>
+                                                {displayConnection(conflict.editor.datasourceId)}
+                                            </dd>
+                                        </div>
+                                    </dl>
+                                    <div
+                                        ref={conflictActions}
+                                        tabIndex={-1}
+                                        className="history-detail-actions script-detail-actions"
+                                    >
+                                        <LabeledActionButton
+                                            icon={conflict.runImmediately ? 'play' : 'file-text'}
+                                            label={savedVersionAction}
+                                            title={savedVersionAction}
+                                            onClick={() =>
+                                                requestOpen(conflict.runImmediately, true)
+                                            }
+                                            disabled={openingResource}
+                                        />
+                                        <LabeledActionButton
+                                            icon={conflict.runImmediately ? 'play' : 'file-text'}
+                                            label={editorVersionAction}
+                                            title={editorVersionAction}
+                                            onClick={() => onUseResourceEditorVersion(conflict)}
+                                            disabled={openingResource}
+                                        />
+                                        <button
+                                            type="button"
+                                            className="history-clear"
+                                            onClick={onCancelResourceOpen}
+                                        >
+                                            Cancel
+                                        </button>
+                                    </div>
+                                </>
+                            )}
                         </HistoryDetailsPanel>
                     )}
                 </div>

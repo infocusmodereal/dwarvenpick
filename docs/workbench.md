@@ -80,6 +80,10 @@ escaping. Spreadsheet applications can change CSV interpretation when re-saving.
 - Script-backed tabs autosave content changes back to the server.
 - Edit mode includes version history so owners can review and restore previous saved revisions.
 
+**Run** uses the saved SQL and the connection shown in the preview. Review the full SQL before running if the preview
+is abbreviated or the saved revision changed. If an open editor tab differs, choose the saved revision in a separate
+local tab, use the editor version, or cancel. The editor tab keeps its draft and original revision.
+
 ## Execution and results
 
 Before the first execution, Results shows a single prompt. Result actions appear once an execution has started.

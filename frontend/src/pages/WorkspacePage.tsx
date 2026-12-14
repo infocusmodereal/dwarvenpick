@@ -68,8 +68,10 @@ import type {
     QueryExecutionStatusResponse,
     QueryRunMode,
     QueryValidationResponse,
+    ResourceEditorConflict,
     ResourceFormState,
     ResourceManagerMode,
+    ResourceOpenRequest,
     ResourceScriptResponse,
     ResourceScriptSummaryResponse,
     ResourceVersionResponse,
@@ -627,6 +629,12 @@ export default function WorkspacePage() {
     const [resourceGroupFilter, setResourceGroupFilter] = useState('');
     const [resourceDatasourceFilter, setResourceDatasourceFilter] = useState('');
     const [resourceError, setResourceError] = useState('');
+    const [resourcePreview, setResourcePreview] = useState<ResourceScriptResponse | null>(null);
+    const [resourceEditorConflict, setResourceEditorConflict] =
+        useState<ResourceEditorConflict | null>(null);
+    const [openingResource, setOpeningResource] = useState(false);
+    const resourceOpenRequestRef = useRef<AbortController | null>(null);
+    const resourceRunRef = useRef<WorkspaceTab | null>(null);
     const [savingResource, setSavingResource] = useState(false);
     const [resourceEditorMode, setResourceEditorMode] = useState<ResourceManagerMode>('list');
     const [editingResourceId, setEditingResourceId] = useState('');
@@ -1799,7 +1807,10 @@ export default function WorkspacePage() {
             const resourceIndex = currentResources.findIndex(
                 (entry) => entry.resourceId === resource.resourceId
             );
-            if (resourceIndex < 0) {
+            if (
+                resourceIndex < 0 ||
+                currentResources[resourceIndex].currentRevision > resource.currentRevision
+            ) {
                 return currentResources;
             }
 
@@ -1814,43 +1825,52 @@ export default function WorkspacePage() {
             resource: ResourceScriptResponse,
             options?: { syncTitle?: boolean; targetTabId?: string }
         ) => {
-            setWorkspaceTabs((currentTabs) =>
-                currentTabs.map((tab) => {
-                    if (tab.resourceId !== resource.resourceId) {
-                        return tab;
-                    }
-                    if (options?.targetTabId && tab.id !== options.targetTabId) {
-                        return tab;
-                    }
+            const syncTab = (tab: WorkspaceTab): WorkspaceTab => {
+                if (
+                    tab.resourceId !== resource.resourceId ||
+                    (tab.resourceRevision ?? 0) > resource.currentRevision
+                ) {
+                    return tab;
+                }
+                const acknowledgingSave = options?.targetTabId === tab.id;
+                if (options?.targetTabId && !acknowledgingSave) {
+                    return tab;
+                }
 
-                    const datasourceId = resource.datasourceId ?? tab.datasourceId;
-                    const changingConnection = datasourceId !== tab.datasourceId;
-                    return {
-                        ...tab,
-                        title: options?.syncTitle ? resource.title : tab.title,
-                        datasourceId,
-                        schema: changingConnection ? '' : tab.schema,
-                        requestedCredentialProfile: changingConnection
-                            ? ''
-                            : tab.requestedCredentialProfile,
-                        queryJustification: changingConnection ? '' : tab.queryJustification,
-                        resourceId: resource.resourceId,
-                        resourceTitle: resource.title,
-                        resourceScope: resource.scope,
-                        resourceGroupId: resource.groupId ?? undefined,
-                        resourceFolderPath: resource.folderPath,
-                        resourceTags: resource.tags,
-                        resourceAllowGroupEdit: resource.allowGroupEdit,
-                        resourceRevision:
-                            options?.targetTabId === tab.id || tab.queryText === resource.sql
-                                ? resource.currentRevision
-                                : tab.resourceRevision,
-                        resourceOwner: resource.owner
-                    };
-                })
-            );
+                if (
+                    !acknowledgingSave &&
+                    (tab.queryText !== resource.sql ||
+                        tab.datasourceId !== (resource.datasourceId ?? ''))
+                ) {
+                    return tab;
+                }
+
+                return {
+                    ...tab,
+                    title: options?.syncTitle ? resource.title : tab.title,
+                    resourceTitle: resource.title,
+                    resourceScope: resource.scope,
+                    resourceGroupId: resource.groupId ?? undefined,
+                    resourceFolderPath: resource.folderPath,
+                    resourceTags: resource.tags,
+                    resourceAllowGroupEdit: resource.allowGroupEdit,
+                    resourceRevision: resource.currentRevision,
+                    resourceOwner: resource.owner
+                };
+            };
+            if (!options?.targetTabId) {
+                // Only acknowledge a Scripts save for tabs already showing that content.
+                for (const tab of workspaceTabsRef.current) {
+                    const syncedTab = syncTab(tab);
+                    if (syncedTab !== tab) {
+                        resourceAutosaveSnapshotRef.current[tab.id] =
+                            buildResourceTabSnapshot(syncedTab);
+                    }
+                }
+            }
+            setWorkspaceTabs((currentTabs) => currentTabs.map(syncTab));
         },
-        [setWorkspaceTabs]
+        [buildResourceTabSnapshot, setWorkspaceTabs, workspaceTabsRef]
     );
 
     const unlinkResourceFromTabs = useCallback(
@@ -2455,10 +2475,11 @@ export default function WorkspacePage() {
     ]);
 
     const loadResourceDetail = useCallback(
-        async (resourceId: string): Promise<ResourceScriptResponse> => {
+        async (resourceId: string, signal?: AbortSignal): Promise<ResourceScriptResponse> => {
             const response = await fetch(`/api/resources/${resourceId}`, {
                 method: 'GET',
-                credentials: 'include'
+                credentials: 'include',
+                signal
             });
             if (!response.ok) {
                 throw new Error(await readFriendlyError(response));
@@ -4109,18 +4130,6 @@ export default function WorkspacePage() {
                     setActiveSection('workbench');
                 }
             } else {
-                workspaceTabsRef.current.forEach((tab) => {
-                    if (tab.resourceId !== resource.resourceId) {
-                        return;
-                    }
-
-                    resourceAutosaveSnapshotRef.current[tab.id] = buildResourceTabSnapshot({
-                        ...tab,
-                        title: resource.title,
-                        datasourceId: resource.datasourceId ?? tab.datasourceId,
-                        resourceTitle: resource.title
-                    });
-                });
                 syncResourceToTabs(resource, { syncTitle: true });
             }
 
@@ -4154,40 +4163,130 @@ export default function WorkspacePage() {
         workspaceTabsRef
     ]);
 
+    const resolveResourceDatasourceId = useCallback(
+        (resource: ResourceScriptSummaryResponse | ResourceScriptResponse) =>
+            resource.datasourceId ??
+            workspaceTabs.find((tab) => tab.resourceId === resource.resourceId)?.datasourceId ??
+            (activeTab?.datasourceId || visibleDatasources[0]?.id || ''),
+        [activeTab?.datasourceId, visibleDatasources, workspaceTabs]
+    );
+
+    const openResourceTab = useCallback(
+        (tab: WorkspaceTab, runImmediately: boolean, newTab = false) => {
+            resourceRunRef.current = runImmediately ? tab : null;
+            if (newTab) {
+                if (tab.resourceId) {
+                    resourceAutosaveSnapshotRef.current[tab.id] = buildResourceTabSnapshot(tab);
+                }
+                setWorkspaceTabs((currentTabs) => [...currentTabs, tab]);
+            }
+            setActiveTabId(tab.id);
+            setActiveSection('workbench');
+        },
+        [buildResourceTabSnapshot, setActiveTabId, setWorkspaceTabs]
+    );
+
+    useEffect(() => {
+        const preview = resourceRunRef.current;
+        if (!preview || activeSection !== 'workbench') return;
+
+        // Wait for the tab to exist before submitting, including for fast query responses.
+        resourceRunRef.current = null;
+        const tab = workspaceTabs.find((candidate) => candidate.id === preview.id);
+        if (tab?.queryText !== preview.queryText || tab?.datasourceId !== preview.datasourceId) {
+            showWorkbenchNotice('Review the editor SQL and connection before running.', 'warning');
+            return;
+        }
+        void executeSqlForTab(tab.id, preview.queryText, 'all');
+    }, [activeSection, executeSqlForTab, showWorkbenchNotice, workspaceTabs]);
+
+    const handleCancelResourceOpen = useCallback(() => {
+        resourceOpenRequestRef.current?.abort();
+        resourceOpenRequestRef.current = null;
+        setOpeningResource(false);
+        setResourceEditorConflict(null);
+    }, []);
+
     const handleOpenResource = useCallback(
-        async (resourceSummary: ResourceScriptSummaryResponse, runImmediately: boolean) => {
+        async ({
+            summary,
+            sql,
+            datasourceId,
+            runImmediately,
+            useSavedVersion
+        }: ResourceOpenRequest) => {
             setResourceError('');
+            setResourceEditorConflict(null);
+            setOpeningResource(true);
+            resourceOpenRequestRef.current?.abort();
+            const request = new AbortController();
+            resourceOpenRequestRef.current = request;
             let resource: ResourceScriptResponse;
             try {
-                resource = await loadResourceDetail(resourceSummary.resourceId);
+                resource = await loadResourceDetail(summary.resourceId, request.signal);
             } catch (error) {
+                if (request.signal.aborted) return;
                 const message =
                     error instanceof Error ? error.message : 'Failed to load script details.';
                 setResourceError(message);
+                return;
+            } finally {
+                if (resourceOpenRequestRef.current === request) {
+                    resourceOpenRequestRef.current = null;
+                    setOpeningResource(false);
+                }
+            }
+
+            if (request.signal.aborted) return;
+            if (runImmediately && !resource.permissions.canExecute) {
+                replaceVisibleResource(resource);
+                setResourceError('You do not have permission to run this script.');
+                return;
+            }
+
+            const revisionChanged =
+                resource.currentRevision !== summary.currentRevision ||
+                (resource.datasourceId ?? null) !== (summary.datasourceId ?? null);
+            if (runImmediately && (revisionChanged || resource.sql !== sql)) {
+                replaceVisibleResource(resource);
+                setResourcePreview(resource);
+                setResourceError(
+                    revisionChanged
+                        ? 'The saved script changed. Review the updated SQL and connection before running.'
+                        : 'Review the full SQL before running this script.'
+                );
                 return;
             }
 
             const existingTab = workspaceTabsRef.current.find(
                 (tab) => tab.resourceId === resource.resourceId
             );
-            const requestedDatasourceId =
-                resource.datasourceId ??
-                existingTab?.datasourceId ??
-                (activeTab?.datasourceId || visibleDatasources[0]?.id || '');
-            const datasourceId = visibleDatasources.some(
-                (datasource) => datasource.id === requestedDatasourceId
-            )
-                ? requestedDatasourceId
-                : '';
-            if (!datasourceId) {
-                const copy = buildWorkspaceTab(
-                    '',
-                    resource.title,
-                    existingTab?.queryText ?? resource.sql
-                );
-                setWorkspaceTabs((currentTabs) => [...currentTabs, copy]);
-                setActiveTabId(copy.id);
-                setActiveSection('workbench');
+            const targetDatasourceId = runImmediately
+                ? datasourceId
+                : resolveResourceDatasourceId(resource);
+            const editorDiffers =
+                existingTab &&
+                (existingTab.queryText !== resource.sql ||
+                    existingTab.datasourceId !== targetDatasourceId);
+            if (editorDiffers && !useSavedVersion) {
+                replaceVisibleResource(resource);
+                setResourcePreview(resource);
+                setResourceEditorConflict({
+                    resourceId: resource.resourceId,
+                    revision: resource.currentRevision,
+                    editor: {
+                        id: existingTab.id,
+                        queryText: existingTab.queryText,
+                        datasourceId: existingTab.datasourceId
+                    },
+                    runImmediately
+                });
+                return;
+            }
+
+            if (!visibleDatasources.some((datasource) => datasource.id === targetDatasourceId)) {
+                const copy = buildWorkspaceTab('', resource.title, resource.sql);
+                openResourceTab(copy, false, true);
                 showWorkbenchNotice(
                     'Opened a local copy. Choose a connection before running it.',
                     'warning'
@@ -4195,37 +4294,48 @@ export default function WorkspacePage() {
                 return;
             }
 
-            const tab = existingTab
-                ? { ...existingTab, datasourceId, resourceTitle: resource.title }
-                : buildWorkspaceTab(datasourceId, resource.title, resource.sql, resource);
-            resourceAutosaveSnapshotRef.current[tab.id] = buildResourceTabSnapshot(tab);
-
-            if (existingTab) {
-                syncResourceToTabs({ ...resource, datasourceId }, { targetTabId: tab.id });
-            } else {
-                setWorkspaceTabs((currentTabs) => [...currentTabs, tab]);
+            if (existingTab && !editorDiffers) {
+                syncResourceToTabs(resource);
+                openResourceTab(existingTab, runImmediately);
+                return;
             }
-            setActiveTabId(tab.id);
-            setActiveSection('workbench');
 
-            if (runImmediately) {
-                window.setTimeout(() => {
-                    void executeSqlForTab(tab.id, tab.queryText, 'all');
-                }, 0);
-            }
+            const tab = editorDiffers
+                ? buildWorkspaceTab(
+                      targetDatasourceId,
+                      `${resource.title} (saved r${resource.currentRevision})`,
+                      resource.sql
+                  )
+                : buildWorkspaceTab(targetDatasourceId, resource.title, resource.sql, resource);
+            openResourceTab(tab, runImmediately, true);
         },
         [
-            activeTab?.datasourceId,
-            buildResourceTabSnapshot,
-            executeSqlForTab,
             loadResourceDetail,
-            setActiveTabId,
-            setWorkspaceTabs,
+            openResourceTab,
+            replaceVisibleResource,
+            resolveResourceDatasourceId,
             showWorkbenchNotice,
             syncResourceToTabs,
             visibleDatasources,
             workspaceTabsRef
         ]
+    );
+
+    const handleUseResourceEditorVersion = useCallback(
+        ({ resourceId, editor, runImmediately }: ResourceEditorConflict) => {
+            const tab = workspaceTabsRef.current.find((candidate) => candidate.id === editor.id);
+            setResourceEditorConflict(null);
+            if (
+                tab?.resourceId !== resourceId ||
+                tab.queryText !== editor.queryText ||
+                tab.datasourceId !== editor.datasourceId
+            ) {
+                setResourceError('The editor tab changed. Choose a version again.');
+                return;
+            }
+            openResourceTab(tab, runImmediately);
+        },
+        [openResourceTab, workspaceTabsRef]
     );
 
     const handleDuplicateResource = useCallback(
@@ -4353,29 +4463,7 @@ export default function WorkspacePage() {
                     allowGroupEdit: resource.allowGroupEdit
                 });
 
-                workspaceTabsRef.current.forEach((tab) => {
-                    if (tab.resourceId !== resource.resourceId) {
-                        return;
-                    }
-
-                    const linkedTab: WorkspaceTab = {
-                        ...tab,
-                        title: resource.title,
-                        datasourceId: resource.datasourceId ?? tab.datasourceId,
-                        queryText: resource.sql,
-                        resourceTitle: resource.title,
-                        resourceScope: resource.scope,
-                        resourceGroupId: resource.groupId ?? undefined,
-                        resourceFolderPath: resource.folderPath,
-                        resourceTags: resource.tags,
-                        resourceAllowGroupEdit: resource.allowGroupEdit,
-                        resourceRevision: resource.currentRevision,
-                        resourceOwner: resource.owner
-                    };
-                    resourceAutosaveSnapshotRef.current[tab.id] =
-                        buildResourceTabSnapshot(linkedTab);
-                    updateWorkspaceTab(tab.id, () => linkedTab);
-                });
+                syncResourceToTabs(resource, { syncTitle: true });
 
                 replaceVisibleResource(resource);
                 await loadResources();
@@ -4390,7 +4478,6 @@ export default function WorkspacePage() {
             }
         },
         [
-            buildResourceTabSnapshot,
             editingResourceId,
             editingResourceRevision,
             fetchCsrfToken,
@@ -4399,8 +4486,7 @@ export default function WorkspacePage() {
             readFriendlyError,
             replaceVisibleResource,
             showWorkbenchNotice,
-            updateWorkspaceTab,
-            workspaceTabsRef
+            syncResourceToTabs
         ]
     );
 
@@ -7332,6 +7418,12 @@ export default function WorkspacePage() {
                         onSaveResource={() => void handleSaveResource()}
                         onCancelEdit={handleCancelResourceEdit}
                         onOpenResource={handleOpenResource}
+                        openingResource={openingResource}
+                        resourcePreview={resourcePreview}
+                        resourceEditorConflict={resourceEditorConflict}
+                        resolveResourceDatasourceId={resolveResourceDatasourceId}
+                        onUseResourceEditorVersion={handleUseResourceEditorVersion}
+                        onCancelResourceOpen={handleCancelResourceOpen}
                         onEditResource={handleEditResource}
                         onDuplicateResource={(resource) => void handleDuplicateResource(resource)}
                         onDeleteResource={(resourceId) => void handleDeleteResource(resourceId)}

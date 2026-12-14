@@ -461,6 +461,21 @@ export type ResourceScriptSummaryResponse = {
     permissions: ResourcePermissionsResponse;
 };
 
+export type ResourceOpenRequest = {
+    summary: ResourceScriptSummaryResponse;
+    sql: string;
+    datasourceId: string;
+    runImmediately: boolean;
+    useSavedVersion?: boolean;
+};
+
+export type ResourceEditorConflict = {
+    resourceId: string;
+    revision: number;
+    editor: Pick<WorkspaceTab, 'id' | 'queryText' | 'datasourceId'>;
+    runImmediately: boolean;
+};
+
 export type ResourceVersionResponse = {
     versionId: string;
     resourceId: string;
