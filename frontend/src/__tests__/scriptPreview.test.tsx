@@ -220,20 +220,18 @@ describe('Scripts preview', () => {
         );
         const originalEditor = screen.getByTestId('mock-monaco-editor');
         expect(originalEditor).toHaveValue(originalSql);
+        vi.useFakeTimers();
         fireEvent.change(originalEditor, { target: { value: 'SELECT 100;' } });
-        await waitFor(
-            () =>
-                expect(autosaves).toHaveBeenCalledExactlyOnceWith(
-                    expect.objectContaining({
-                        sql: 'SELECT 100;',
-                        datasourceId: 'north',
-                        expectedRevision: 1
-                    })
-                ),
-            { timeout: 3_000 }
+        await act(async () => vi.advanceTimersByTimeAsync(1_200));
+        expect(autosaves).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                sql: 'SELECT 100;',
+                datasourceId: 'north',
+                expectedRevision: 1
+            })
         );
         expect(script.sql).toBe(savedSql);
-    });
+    }, 12_000);
 
     it('shows the full updated preview before running a newer server revision', async () => {
         const { script, queries } = mockScriptRequests();
