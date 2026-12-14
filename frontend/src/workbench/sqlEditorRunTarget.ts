@@ -41,8 +41,11 @@ export const resolveEditorRunTarget = (
     }
 
     const model = editor?.getModel();
+    if (!model || model.isDisposed()) {
+        return null;
+    }
     const selection = editor?.getSelection();
-    if (!model || !selection) {
+    if (!selection) {
         return null;
     }
     return resolveSqlTarget(model.getValueInRange(selection), () =>

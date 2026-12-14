@@ -3508,14 +3508,13 @@ export default function WorkspacePage() {
         ]
     );
 
-    const resolveRunnableSqlForTab = useCallback(
-        (tab: WorkspaceTab) =>
-            resolveEditorRunTarget(editorRef.current, fallbackEditorRef.current) ?? {
-                sql: tab.queryText,
-                mode: 'all' as const
-            },
-        []
-    );
+    const resolveRunnableSql = useCallback(() => {
+        const target = resolveEditorRunTarget(editorRef.current, fallbackEditorRef.current);
+        if (!target) {
+            showWorkbenchNotice('Wait for the SQL editor to load, then try again.', 'warning');
+        }
+        return target;
+    }, [showWorkbenchNotice]);
 
     const handleRunScript = useCallback(() => {
         if (!activeTab) {
@@ -3530,17 +3529,22 @@ export default function WorkspacePage() {
             return;
         }
 
-        const resolvedSql = resolveRunnableSqlForTab(activeTab);
-        void executeSqlForTab(activeTab.id, resolvedSql.sql, resolvedSql.mode);
-    }, [activeTab, executeSqlForTab, resolveRunnableSqlForTab]);
+        const target = resolveRunnableSql();
+        if (target) {
+            void executeSqlForTab(activeTab.id, target.sql, target.mode);
+        }
+    }, [activeTab, executeSqlForTab, resolveRunnableSql]);
 
     const handleExplain = useCallback(() => {
         if (!activeTab) {
             return;
         }
 
-        const resolvedSql = resolveRunnableSqlForTab(activeTab);
-        const sqlToExplain = resolvedSql.sql.trim();
+        const target = resolveRunnableSql();
+        if (!target) {
+            return;
+        }
+        const sqlToExplain = target.sql.trim();
         if (!sqlToExplain) {
             showWorkbenchNotice('Select SQL text first, or use Run All.', 'warning');
             return;
@@ -3550,7 +3554,7 @@ export default function WorkspacePage() {
             ? sqlToExplain
             : `EXPLAIN ${sqlToExplain}`;
         void executeSqlForTab(activeTab.id, explainSql, 'explain', 'explain');
-    }, [activeTab, executeSqlForTab, resolveRunnableSqlForTab, showWorkbenchNotice]);
+    }, [activeTab, executeSqlForTab, resolveRunnableSql, showWorkbenchNotice]);
 
     const writeTextToClipboard = useCallback(async (value: string) => {
         if (navigator.clipboard?.writeText) {
@@ -3765,8 +3769,11 @@ export default function WorkspacePage() {
             return;
         }
 
-        const resolvedSql = resolveRunnableSqlForTab(activeTab);
-        const sql = resolvedSql.sql.trim();
+        const target = resolveRunnableSql();
+        if (!target) {
+            return;
+        }
+        const sql = target.sql.trim();
         if (!sql) {
             setSqlValidation({
                 valid: false,
@@ -3818,7 +3825,7 @@ export default function WorkspacePage() {
         fetchCsrfToken,
         isSystemAdmin,
         readFriendlyError,
-        resolveRunnableSqlForTab
+        resolveRunnableSql
     ]);
 
     const persistResourceTabContent = useCallback(
@@ -4556,6 +4563,9 @@ export default function WorkspacePage() {
         ];
 
         editorInstance.onDidDispose(() => {
+            if (editorRef.current === editorInstance) {
+                editorRef.current = null;
+            }
             disposables.forEach((disposable) => disposable.dispose());
         });
     };
@@ -6765,8 +6775,8 @@ export default function WorkspacePage() {
                                             if (!activeTab) {
                                                 return;
                                             }
-                                            const target = resolveRunnableSqlForTab(activeTab);
-                                            if (target.mode === 'selection') {
+                                            const target = resolveRunnableSql();
+                                            if (target?.mode === 'selection') {
                                                 void executeSqlForTab(
                                                     activeTab.id,
                                                     target.sql,

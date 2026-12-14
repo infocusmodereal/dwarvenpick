@@ -1,8 +1,9 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, vi } from 'vitest';
 import App from '../App';
 import { ThemeProvider } from '../theme/ThemeContext';
+import type { CatalogDatasourceResponse } from '../workbench/types';
 
 // These route tests use the textarea below and do not initialize Monaco.
 vi.mock('monaco-editor/esm/vs/editor/editor.api', () => ({}));
@@ -45,7 +46,10 @@ const LocationProbe = () => {
 };
 
 describe('App shell', () => {
+    let datasources: CatalogDatasourceResponse[];
+
     beforeEach(() => {
+        datasources = [];
         globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
             const url = resolveRequestUrl(input);
 
@@ -67,12 +71,20 @@ describe('App shell', () => {
             }
 
             if (url.endsWith('/api/datasources')) {
-                return new Response(JSON.stringify([]), {
+                return new Response(JSON.stringify(datasources), {
                     status: 200,
                     headers: {
                         'Content-Type': 'application/json'
                     }
                 });
+            }
+
+            if (url === '/api/auth/csrf') {
+                return Response.json({ headerName: 'X-CSRF-TOKEN', token: 'test-token' });
+            }
+
+            if (url === '/api/queries') {
+                return Response.json({ message: 'Query received' }, { status: 400 });
             }
 
             if (url.endsWith('/api/auth/methods')) {
@@ -106,6 +118,44 @@ describe('App shell', () => {
         ).toBeTruthy();
         expect(await screen.findByRole('tab', { name: /workbench/i })).toBeTruthy();
         expect(screen.queryByRole('heading', { name: /query history/i })).not.toBeInTheDocument();
+    });
+
+    it('requires an editor target for Run and allows explicit script execution', async () => {
+        datasources = [
+            {
+                id: 'test-postgres',
+                name: 'Test Postgres',
+                engine: 'POSTGRESQL',
+                credentialProfiles: []
+            }
+        ];
+        render(
+            <ThemeProvider>
+                <MemoryRouter initialEntries={['/workspace']}>
+                    <App />
+                </MemoryRouter>
+            </ThemeProvider>
+        );
+        const draft = 'SELECT 1;\nSELECT 2;';
+        const editor = await screen.findByTestId('mock-monaco-editor');
+        fireEvent.change(editor, { target: { value: draft } });
+
+        const queryRequests = () =>
+            vi.mocked(globalThis.fetch).mock.calls.filter(([input]) => input === '/api/queries');
+        const run = screen.getByRole('button', { name: 'Run' });
+        expect(run).toBeEnabled();
+        fireEvent.click(run);
+        expect(screen.getByText('Wait for the SQL editor to load, then try again.')).toBeVisible();
+        expect(queryRequests()).toHaveLength(0);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Run options' }));
+        fireEvent.click(screen.getByRole('menuitem', { name: /Run script/i }));
+        await waitFor(() => expect(queryRequests()).toHaveLength(1));
+        const request = queryRequests()[0][1];
+        expect(JSON.parse(String(request?.body))).toMatchObject({
+            sql: draft,
+            scriptMode: true
+        });
     });
 
     it('renders login route', async () => {
