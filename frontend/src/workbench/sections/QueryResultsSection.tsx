@@ -7,6 +7,7 @@ import { IconGlyph } from '../components/WorkbenchIcons';
 import { resultRowHeight } from '../constants';
 import ResultPopover from '../components/ResultPopover';
 import { csvExportAvailability } from '../queryResults';
+import { activeQueryExecution, queryTrackingLabels } from '../queryExecutionState';
 import { formatExecutionDuration, formatExecutionTimestamp } from '../utils';
 
 type Props = {
@@ -62,11 +63,7 @@ function ExecutionSummary({
         ['CANCELED', 'CANCELLED', 'TIMED_OUT'].includes(execution.executionStatus) ||
         execution.rowLimitReached;
     const failed = execution.executionStatus === 'FAILED' || !!execution.errorMessage;
-    const trackingLabel = execution.trackingIssue
-        ? execution.trackingIssue.kind === 'status'
-            ? 'Status unknown'
-            : 'Submission unconfirmed'
-        : '';
+    const trackingLabel = queryTrackingLabels(execution.trackingIssue)?.summary;
     const duration =
         execution.startedAt && execution.completedAt
             ? formatExecutionDuration(execution.startedAt, execution.completedAt)
@@ -190,8 +187,8 @@ export default function QueryResultsSection({
         tab.planExecution ??
         (tab.lastRunKind === 'explain' || tab.lastRunKind === 'analyze' ? tab : undefined);
     const displayedExecution = panel === 'plan' ? plan : tab;
-    const trackedExecution = plan?.trackingIssue ? plan : tab;
-    const trackingIssue = trackedExecution.trackingIssue;
+    const trackedExecution = activeQueryExecution(tab);
+    const trackingIssue = trackedExecution?.trackingIssue;
     const executionConnectionId = displayedExecution?.executionDatasourceId;
     const executionConnection = executionConnectionId
         ? (getConnectionName?.(executionConnectionId) ?? executionConnectionId)
@@ -768,7 +765,7 @@ export default function QueryResultsSection({
                         {trackingIssue.message}
                         {trackingIssue.kind === 'submission' &&
                             ' Retrying can start the original SQL on its original connection if the server never accepted it.'}
-                        {trackedExecution.executionId &&
+                        {trackedExecution?.executionId &&
                             ` Execution ID ${trackedExecution.executionId}.`}
                     </span>
                     {trackingIssue.kind !== 'history' && (
@@ -791,6 +788,11 @@ export default function QueryResultsSection({
                             Open Query History
                         </button>
                     )}
+                </div>
+            )}
+            {displayedExecution?.writeOutcomeWarning && (
+                <div className="result-warning" role="alert">
+                    {displayedExecution.writeOutcomeWarning}
                 </div>
             )}
             {displayedExecution?.resultsError && (

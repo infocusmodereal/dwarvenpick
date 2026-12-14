@@ -98,7 +98,10 @@ import {
     optionsToInput,
     parseOptionsInput
 } from '../workbench/connectionUtils';
-import { prepareTabForQueryExecution } from '../workbench/queryExecutionState';
+import {
+    activeQueryExecution,
+    prepareTabForQueryExecution
+} from '../workbench/queryExecutionState';
 import { buildQueryExecutionPayload, buildQueryValidationPayload } from '../workbench/queryPayload';
 import { useQueryExecutionWorkflow } from '../workbench/useQueryExecutionWorkflow';
 import { useControlPlaneState } from '../workbench/useControlPlaneState';
@@ -3089,10 +3092,8 @@ export default function WorkspacePage() {
         readFriendlyError,
         updateWorkspaceTab
     });
-    const activeExecution = activeTab?.planExecution?.isExecuting
-        ? activeTab.planExecution
-        : activeTab;
-    const canCancelActiveRun = Boolean(activeExecution?.isExecuting && activeExecution.executionId);
+    const activeExecution = activeTab ? activeQueryExecution(activeTab) : undefined;
+    const canCancelActiveRun = Boolean(activeExecution?.executionId);
 
     const handleCloseTab = useCallback(
         (tabId: string) => {
@@ -3101,11 +3102,9 @@ export default function WorkspacePage() {
                 return;
             }
 
-            const closingExecution = closingTab.planExecution?.isExecuting
-                ? closingTab.planExecution
-                : closingTab;
+            const closingExecution = activeQueryExecution(closingTab);
             if (
-                closingExecution.isExecuting &&
+                closingExecution &&
                 (!closingExecution.executionId || closingExecution.trackingIssue) &&
                 !window.confirm(
                     'Close this tab with an unconfirmed execution? Check Query History and verify any writes before starting a new execution.'
@@ -6434,7 +6433,7 @@ export default function WorkspacePage() {
                                         disabled={
                                             !activeTab ||
                                             !selectedDatasource ||
-                                            !!activeExecution?.isExecuting
+                                            Boolean(activeExecution)
                                         }
                                         running={canCancelActiveRun}
                                         hasSelection={editorCursorLegend.selectedChars > 0}

@@ -28,6 +28,7 @@ export const prepareTabForQueryExecution = (
     planExecution: undefined,
     executionDatasourceId: undefined,
     trackingIssue: undefined,
+    writeOutcomeWarning: undefined,
     resultsError: undefined,
     isExecuting: true,
     executionId: '',
@@ -72,6 +73,33 @@ export const updateExecutionForId = (
     return tab.executionId === executionId ? updater(tab) : tab;
 };
 
+export const activeQueryExecution = (tab: WorkspaceTab): WorkspaceTab | undefined =>
+    tab.planExecution?.isExecuting ? tab.planExecution : tab.isExecuting ? tab : undefined;
+
+export const queryTrackingLabels = (issue: WorkspaceTab['trackingIssue']) => {
+    if (!issue) return undefined;
+    return issue.kind === 'status'
+        ? { summary: 'Status unknown', badge: 'Unknown' }
+        : { summary: 'Submission unconfirmed', badge: 'Unconfirmed' };
+};
+
+export const queryExecutionMessages = ({
+    status,
+    message = '',
+    errorSummary,
+    writeOutcomeUncertain
+}: Pick<
+    QueryExecutionStatusResponse,
+    'status' | 'message' | 'errorSummary' | 'writeOutcomeUncertain'
+>) => {
+    const diagnostic = errorSummary ?? message;
+    return {
+        statusMessage: writeOutcomeUncertain ? '' : message,
+        errorMessage: status === 'FAILED' ? diagnostic : '',
+        writeOutcomeWarning: writeOutcomeUncertain && status !== 'FAILED' ? diagnostic : undefined
+    };
+};
+
 export const applyQueryExecutionStatus = (
     execution: WorkspaceTab,
     status: QueryExecutionStatusResponse
@@ -80,11 +108,7 @@ export const applyQueryExecutionStatus = (
     executionDatasourceId: status.datasourceId,
     executionStatus: status.status,
     queryHash: status.queryHash,
-    statusMessage: status.writeOutcomeUncertain ? '' : status.message,
-    errorMessage:
-        status.status === 'FAILED' || status.writeOutcomeUncertain
-            ? (status.errorSummary ?? status.message)
-            : '',
+    ...queryExecutionMessages(status),
     rowLimitReached: status.rowLimitReached,
     submittedAt: status.submittedAt ?? execution.submittedAt,
     startedAt: status.startedAt ?? '',

@@ -2943,11 +2943,21 @@ button:disabled {
     background: var(--hover-tint);
 }
 
-.editor-tab-running {
+.editor-tab-trigger > span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.editor-tab-status {
+    flex-shrink: 0;
     font-size: 0.68rem;
     color: var(--muted);
     letter-spacing: 0.03em;
     text-transform: uppercase;
+}
+
+.editor-tab-status.is-warning {
+    color: var(--notice-warning-fg);
 }
 
 .editor-tab-close,

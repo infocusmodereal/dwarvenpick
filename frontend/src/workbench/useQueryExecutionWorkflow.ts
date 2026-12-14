@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import {
     applyQueryExecutionStatus,
     prepareTabForQueryExecution,
+    queryExecutionMessages,
     updateExecutionForId
 } from './queryExecutionState';
 import {
@@ -130,8 +131,7 @@ export function useQueryExecutionWorkflow({
                     executionDatasourceId: submitted.datasourceId,
                     executionStatus: submitted.status ?? '',
                     queryHash: submitted.queryHash ?? '',
-                    statusMessage: submitted.writeOutcomeUncertain ? '' : (submitted.message ?? ''),
-                    errorMessage: submitted.writeOutcomeUncertain ? (submitted.message ?? '') : '',
+                    ...queryExecutionMessages(submitted),
                     trackingIssue: undefined
                 }));
                 trackAcceptedRun(tabId, submitted.executionId, submitted.status ?? '');
