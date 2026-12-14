@@ -57,6 +57,12 @@ describe('Script folders', () => {
             canSeedFromActiveTab: true,
             activeTabLabel: 'Query 1',
             onOpenResource: vi.fn(),
+            openingResource: false,
+            resourcePreview: null,
+            resourceEditorConflict: null,
+            resolveResourceDatasourceId: () => '',
+            onUseResourceEditorVersion: vi.fn(),
+            onCancelResourceOpen: vi.fn(),
             onEditResource: vi.fn(),
             onDuplicateResource: vi.fn(),
             onDeleteResource: vi.fn()
