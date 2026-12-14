@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -76,7 +76,7 @@ test('runQuery submits justification from query options', async () => {
 test('runQuery routes CSV through backend export instead of paginated results', async () => {
   const calls = [];
   const client = queryClient({
-    status: { executionId: 'exec-csv', status: 'SUCCEEDED', rowCount: 2, maxExportRows: 5000 },
+    status: { executionId: 'exec-csv', status: 'SUCCEEDED', rowCount: 2, maxExportRows: 5000, rowLimitReached: false },
     async exportCsv(executionId, options) {
       calls.push(['export', executionId, options]);
       return new Response('id\n1\n2\n', { headers: { 'Content-Type': 'text/csv' } });
@@ -103,7 +103,7 @@ test('runQuery routes CSV through backend export instead of paginated results', 
 test('runQuery lets backend enforcement decide when an older replica omits the CSV cap', async () => {
   const calls = [];
   const client = queryClient({
-    status: { executionId: 'exec-old', status: 'SUCCEEDED', rowCount: 5001 },
+    status: { executionId: 'exec-old', status: 'SUCCEEDED', rowCount: 5001, rowLimitReached: false },
     async exportCsv() {
       calls.push('export');
       throw new Error('Export row limit exceeded (5001 rows > 5000 allowed).');
@@ -128,7 +128,7 @@ test('runQuery lets backend enforcement decide when an older replica omits the C
 
 test('runQuery quiet CSV mode emits no cap progress text', async () => {
   const client = queryClient({
-    status: { executionId: 'exec-quiet', status: 'SUCCEEDED', rowCount: 1, maxExportRows: 5000 },
+    status: { executionId: 'exec-quiet', status: 'SUCCEEDED', rowCount: 1, maxExportRows: 5000, rowLimitReached: false },
     async exportCsv() {
       return new Response('id\n1\n', { headers: { 'Content-Type': 'text/csv' } });
     },
@@ -143,6 +143,104 @@ test('runQuery quiet CSV mode emits no cap progress text', async () => {
   );
 
   assert.equal(writes.map(String).join(''), 'id\n1\n');
+});
+
+test('runQuery rejects partial results before requesting output and submits a write only once', async () => {
+  const writes = [];
+  const submitRequests = [];
+  const client = queryClient({
+    status: { executionId: 'exec-partial', status: 'SUCCEEDED', rowLimitReached: true },
+    async submitQuery(request) {
+      submitRequests.push(request);
+      return { executionId: 'exec-partial', datasourceId: request.datasourceId };
+    },
+    async queryResults() {
+      assert.fail('Should reject before requesting result pages');
+    },
+    async exportCsv() {
+      assert.fail('Should reject before downloading CSV');
+    },
+  });
+
+  await assert.rejects(
+    () => runQuery(
+      client,
+      queryArgs({ sql: 'UPDATE items SET archived = true RETURNING id' }),
+      queryConfig({ format: 'csv' }),
+      recordingStreams(writes),
+    ),
+    (error) => {
+      assert.equal(error.exitCode, 3);
+      assert.match(error.message, /Query exec-partial succeeded/);
+      assert.match(error.message, /truncated/);
+      assert.match(error.message, /before retrying a write/);
+      assert.match(error.message, /--allow-partial/);
+      return true;
+    },
+  );
+  assert.equal(submitRequests.length, 1);
+  assert.deepEqual(writes, []);
+});
+
+test('runQuery allows partial output in every format and warns once on stderr in quiet mode', async (t) => {
+  for (const [format, assertOutput] of [
+    ['table', (output) => assert.match(output, /\|\s+1\s+\|\s+7\s+\|/)],
+    ['json', (output) => assert.deepEqual(JSON.parse(output), { columns: ['id'], rows: [[7]] })],
+    ['csv', (output) => assert.equal(output, 'id\n7\n')],
+  ]) {
+    await t.test(format, async () => {
+      const stdout = [];
+      const stderr = [];
+      const client = queryClient({
+        status: { executionId: 'exec-partial', status: 'SUCCEEDED', rowLimitReached: true },
+        async queryResults() {
+          return { columns: [{ name: 'id' }], rows: [[7]], rowLimitReached: true };
+        },
+        async exportCsv() {
+          return new Response('id\n7\n', { headers: { 'Content-Type': 'text/csv' } });
+        },
+      });
+
+      await runQuery(
+        client,
+        queryArgs({ 'allow-partial': true }),
+        queryConfig({ format }),
+        recordingStreams(stdout, stderr),
+      );
+
+      assertOutput(stdout.join(''));
+      assert.equal(stderr.length, 1);
+      assert.match(stderr[0], /^Warning: .*truncated/);
+    });
+  }
+});
+
+test('runQuery preserves existing files when an older status response omits the result limit flag', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'dwarvenpick-cli-limit-'));
+  const outputPath = join(directory, 'results');
+  const client = queryClient({
+    status: { executionId: 'exec-old', status: 'SUCCEEDED' },
+    async queryResults() {
+      return { columns: [], rows: [], rowLimitReached: true };
+    },
+    async exportCsv() {
+      assert.fail('Should reject before downloading CSV');
+    },
+  });
+
+  try {
+    await writeFile(outputPath, 'previous output');
+    for (const format of ['json', 'csv']) {
+      await assert.rejects(
+        () => runQuery(client, queryArgs(), queryConfig({ format, output: outputPath }), recordingStreams([])),
+        /server truncated its results/,
+      );
+      assert.equal(await readFile(outputPath, 'utf8'), 'previous output');
+      assert.deepEqual(await readdir(directory), ['results']);
+    }
+  } finally {
+    await rm(directory, { force: true, recursive: true });
+  }
 });
 
 test('resolveConfig prefers --justification over DWARVENPICK_JUSTIFICATION', () => {
@@ -446,7 +544,7 @@ function queryClient(overrides = {}) {
   };
 }
 
-function recordingStreams(writes) {
+function recordingStreams(writes, stderrWrites = writes) {
   return {
     stdout: {
       write(chunk) {
@@ -456,7 +554,7 @@ function recordingStreams(writes) {
     },
     stderr: {
       write(chunk) {
-        writes.push(chunk);
+        stderrWrites.push(chunk);
         return true;
       },
     },

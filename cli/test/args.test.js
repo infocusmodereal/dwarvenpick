@@ -3,11 +3,12 @@ import test from 'node:test';
 import { parseArgs, parseDurationMs, parsePositiveInteger, UsageError } from '../src/args.js';
 
 test('parseArgs handles query options and positional SQL', () => {
-  const parsed = parseArgs(['run', '--connection', 'postgresql-core', '--format=json', 'SELECT', '1']);
+  const parsed = parseArgs(['run', '--connection', 'postgresql-core', '--format=json', '--allow-partial', 'SELECT', '1']);
 
   assert.equal(parsed.command, 'query');
   assert.equal(parsed.options.connection, 'postgresql-core');
   assert.equal(parsed.options.format, 'json');
+  assert.equal(parsed.options['allow-partial'], true);
   assert.deepEqual(parsed.positional, ['SELECT', '1']);
 });
 

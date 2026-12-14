@@ -7,6 +7,7 @@ export class UsageError extends Error {
 }
 
 const booleanOptions = new Set([
+  'allow-partial',
   'continue-on-error',
   'help',
   'no-headers',

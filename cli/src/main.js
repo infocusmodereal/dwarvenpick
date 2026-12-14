@@ -9,6 +9,7 @@ export { streamCsvExport, streamResults } from './query-output.js';
 export { authenticate, QueryInterruptedError, waitForQuery } from './query-session.js';
 
 const packageMetadata = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+const PARTIAL_RESULTS_EXIT_CODE = 3;
 
 export async function main(argv = process.argv.slice(2), env = process.env, streams = process) {
   const parsed = parseArgs(argv);
@@ -73,32 +74,41 @@ export async function runQuery(client, parsed, config, streams = process) {
     stopOnError: !parsed.options['continue-on-error'],
     transactionMode: (parsed.options.transaction || 'AUTOCOMMIT').toUpperCase(),
   });
+  const { executionId } = submitResponse;
 
   if (!config.quiet) {
-    streams.stderr.write(`Submitted query ${submitResponse.executionId} on ${submitResponse.datasourceId}.\n`);
+    streams.stderr.write(`Submitted query ${executionId} on ${submitResponse.datasourceId}.\n`);
   }
 
-  const status = await waitForQuery(client, submitResponse.executionId, config, streams);
+  const status = await waitForQuery(client, executionId, config, streams);
   if (status.status !== 'SUCCEEDED') {
     const details = status.errorSummary || status.message || status.status;
     throw new Error(`Query ${status.executionId} finished with ${status.status}: ${details}`);
   }
 
+  const checkResultLimit = createResultLimitCheck(executionId, parsed.options['allow-partial'], streams.stderr);
+  checkResultLimit(status);
+
   const headers = !parsed.options['no-headers'];
   if (config.format === 'csv') {
+    if (typeof status.rowLimitReached !== 'boolean') {
+      // The CSV response has no limit flag. Older responses may expose it only on the result page.
+      checkResultLimit(await client.queryResults(executionId, { pageSize: 1 }));
+    }
     if (!config.quiet) {
       streams.stderr.write(`${csvExportStatusMessage(status)}\n`);
     }
-    await streamCsvExport(client, submitResponse.executionId, { headers, outputPath: config.output }, streams);
+    await streamCsvExport(client, executionId, { headers, outputPath: config.output }, streams);
   } else {
     await streamResults(
       client,
-      submitResponse.executionId,
+      executionId,
       {
         pageSize: config.pageSize,
         format: config.format,
         headers,
         outputPath: config.output,
+        checkResultLimit,
       },
       streams,
     );
@@ -135,6 +145,25 @@ export async function resolveSql(options, positional) {
     return positional.join(' ');
   }
   throw new UsageError('SQL is required. Use --sql, --file, or pass SQL as an argument.');
+}
+
+function createResultLimitCheck(executionId, allowPartial, stderr) {
+  let warned = false;
+  return ({ rowLimitReached }) => {
+    if (rowLimitReached !== true || warned) return;
+
+    const message = `Query ${executionId} succeeded. The server truncated its results.`;
+    if (allowPartial !== true) {
+      const error = new Error(
+        `${message} Check Query History before retrying a write. Partial output requires --allow-partial.`,
+      );
+      error.exitCode = PARTIAL_RESULTS_EXIT_CODE;
+      throw error;
+    }
+
+    stderr.write(`Warning: ${message}\n`);
+    warned = true;
+  };
 }
 
 function csvExportStatusMessage(status) {
@@ -183,11 +212,16 @@ Query options:
 
 Output options:
   --format <table|json|csv>   Output format. Default: table
+  --allow-partial             Accept truncated query results and warn on stderr
   --no-headers                Omit CSV headers
   -o, --output <path>         Write output to a regular file
   --quiet                     Suppress progress messages
   -h, --help                  Show help
   -v, --version               Show version
+
+Query exit status
+  ${PARTIAL_RESULTS_EXIT_CODE}  The query succeeded and the CLI withheld truncated results.
+     Treat this as terminal and skip automatic resubmission.
 `;
 }
 

@@ -12,6 +12,7 @@ export async function streamResults(client, executionId, options = {}, streams =
     format = 'table',
     headers = true,
     outputPath,
+    checkResultLimit,
   } = options;
 
   if (!['table', 'json', 'csv'].includes(format)) {
@@ -29,6 +30,7 @@ export async function streamResults(client, executionId, options = {}, streams =
 
     do {
       const page = await client.queryResults(executionId, { pageSize, pageToken });
+      checkResultLimit?.(page);
       // The results API provides stable column metadata on the first page; later pages may omit it.
       if (page.columns && (page.columns.length > 0 || columns.length === 0)) {
         columns = normalizeColumns(page.columns);
