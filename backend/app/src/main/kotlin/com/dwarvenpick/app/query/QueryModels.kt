@@ -10,6 +10,10 @@ enum class QueryExecutionStatus {
     SUCCEEDED,
     FAILED,
     CANCELED,
+    ;
+
+    val isTerminal: Boolean
+        get() = this == SUCCEEDED || this == FAILED || this == CANCELED
 }
 
 enum class QuerySubmissionMode {

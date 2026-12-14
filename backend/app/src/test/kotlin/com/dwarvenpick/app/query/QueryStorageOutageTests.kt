@@ -16,6 +16,6 @@ class QueryStorageOutageTests {
         Mockito.`when`(source.connection).thenThrow(SQLException("Connection unavailable"))
         val repository = QueryResultPersistenceRepository(JdbcTemplate(source), ObjectMapper())
         assertThrows<CannotGetJdbcConnectionException> { repository.beginResultAccess("execution") }
-        assertThrows<CannotGetJdbcConnectionException> { repository.expireResultsIfIdle("execution", Instant.now(), "Expired") }
+        assertThrows<CannotGetJdbcConnectionException> { repository.expireIdleResults(Instant.now()) }
     }
 }

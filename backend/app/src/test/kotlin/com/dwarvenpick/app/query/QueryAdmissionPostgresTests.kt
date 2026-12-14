@@ -17,14 +17,18 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.extension.ExtendWith
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
+import org.springframework.test.util.ReflectionTestUtils
 import org.springframework.transaction.PlatformTransactionManager
 import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.junit.jupiter.Container
@@ -36,6 +40,7 @@ import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import javax.sql.DataSource
@@ -89,7 +94,7 @@ class QueryAdmissionPostgresTests {
     private lateinit var queryHistoryRepository: QueryHistoryRepository
 
     @Autowired
-    private lateinit var queryCancellationStore: QueryCancellationStore
+    private lateinit var queryExecutionStore: QueryExecutionStore
 
     @Autowired
     private lateinit var persistedQueryResultAccessService: PersistedQueryResultAccessService
@@ -141,12 +146,19 @@ class QueryAdmissionPostgresTests {
         )
         assertThat(queryRuntimeRepository.markWriteStarted(record.executionId, "another-replica")).isFalse()
         assertThat(queryRuntimeRepository.markWriteStarted(record.executionId, record.ownerInstanceId)).isTrue()
+        jdbcTemplate.update("UPDATE query_history SET status = 'RUNNING' WHERE execution_id = ?", record.executionId)
+        queryRuntimeRepository.updateHeartbeat(record.executionId, record.ownerInstanceId, Instant.now().minusSeconds(600))
+        queryExecutionManager.cleanupExpiredSessions()
         val cutoff = Instant.now().plusSeconds(2)
-        queryRuntimeRepository.markStaleActiveExecutions(cutoff, LOST_QUERY_OUTCOME_MESSAGE)
         val status = queryExecutionManager.getExecutionStatus(actor, false, record.executionId)
         assertThat(status.status).isEqualTo("CANCELED")
         assertThat(status.writeOutcomeUncertain).isTrue()
         assertThat(status.message).contains("Verify whether any writes committed")
+        queryExecutionManager.cleanupExpiredSessions()
+        assertCancellationPersisted(actor, record.executionId)
+        val history = requireNotNull(queryHistoryRepository.findByExecutionId(record.executionId))
+        assertThat(history.message).isEqualTo(status.message)
+        assertThat(history.completedAt?.toString()).isEqualTo(status.completedAt)
 
         queryRuntimeRepository.pruneOlderThan(cutoff)
         assertThat(queryRuntimeRepository.findMetadata(record.executionId)).isNull()
@@ -262,7 +274,7 @@ class QueryAdmissionPostgresTests {
                 queryExecutionLimitPolicy = queryExecutionLimitPolicy,
                 queryHistoryRepository = queryHistoryRepository,
                 queryRuntimeRepository = queryRuntimeRepository,
-                queryCancellationStore = queryCancellationStore,
+                queryExecutionStore = queryExecutionStore,
                 queryAdmissionService = queryAdmissionService,
                 persistedQueryResultAccessService = persistedQueryResultAccessService,
                 applicationInstanceId = applicationInstanceId,
@@ -558,6 +570,79 @@ class QueryAdmissionPostgresTests {
     }
 
     @Test
+    @ExtendWith(OutputCaptureExtension::class)
+    fun `a rejected terminal audit rolls back metadata and retry preserves the original write`(output: CapturedOutput) {
+        val actor = "terminal-audit-retry-user"
+        val manager =
+            newManager(
+                "terminal-audit-retry-worker",
+                properties = queryExecutionProperties.copy(simulateFixtureQueries = false),
+            )
+        val request =
+            QueryExecutionRequest(
+                datasourceId = registerPostgresDatasource(),
+                sql = "INSERT INTO terminal_audit_retry_writes VALUES (1) RETURNING value",
+            )
+        val policy = defaultPolicy().copy(readOnly = false)
+        val auditFailures = meterRegistry.get("dwarvenpick.audit.append").tag("outcome", "failure").counter()
+        val initialAuditFailures = auditFailures.count()
+        jdbcTemplate.execute("CREATE TABLE terminal_audit_retry_writes (value integer)")
+        try {
+            jdbcTemplate.execute(
+                """
+                ALTER TABLE auth_audit_events ADD CONSTRAINT terminal_audit_retry_rejected
+                CHECK (actor <> 'terminal-audit-retry-user' OR outcome <> 'succeeded')
+                """.trimIndent(),
+            )
+            val id =
+                try {
+                    val submitted = manager.submitQuery(actor, null, request, policy, idempotencyKey = "retry", actorId = actor)
+                    val executions = ReflectionTestUtils.getField(manager, "executions") as Map<*, *>
+                    val execution = requireNotNull(executions[submitted.executionId])
+                    val worker = ReflectionTestUtils.getField(execution, "executionFuture") as Future<*>
+                    worker.get(10, TimeUnit.SECONDS)
+                    val warning = "Query completion persistence failed for executionId=${submitted.executionId}"
+                    assertThat(auditFailures.count()).isGreaterThan(initialAuditFailures)
+                    val completionWarning = output.all.lineSequence().firstOrNull { it.contains(warning) }
+                    assertThat(completionWarning)
+                        .contains("$warning exceptionType=DataIntegrityViolationException")
+                        .doesNotContain(actor, "Failing row contains", "INSERT INTO auth_audit_events")
+                    val runtime = requireNotNull(queryRuntimeRepository.findMetadata(submitted.executionId))
+                    val recoveryCutoff = Instant.now().minusSeconds(30)
+                    queryRuntimeRepository.updateHeartbeat(runtime.executionId, runtime.ownerInstanceId, recoveryCutoff.minusSeconds(1))
+                    manager.refreshExecutionHeartbeats()
+                    assertThat(queryExecutionStore.recoverStaleExecutions(recoveryCutoff)).isZero()
+                    assertThat(queryRuntimeRepository.findMetadata(runtime.executionId)?.status).isEqualTo(QueryExecutionStatus.RUNNING)
+                    assertThat(queryHistoryRepository.findByExecutionId(submitted.executionId)?.status)
+                        .isEqualTo(QueryExecutionStatus.RUNNING)
+                    assertThat(queryRuntimeRepository.countResultPages(submitted.executionId)).isZero()
+                    submitted.executionId
+                } finally {
+                    jdbcTemplate.execute("ALTER TABLE auth_audit_events DROP CONSTRAINT terminal_audit_retry_rejected")
+                }
+
+            val remoteCancellation = queryExecutionManager.cancelQuery(actor, isSystemAdmin = false, id)
+            assertThat(remoteCancellation.message).contains("Cancellation requested")
+            assertThat(queryRuntimeRepository.findMetadata(id)?.cancelRequested).isTrue()
+            val cancellation = manager.cancelQuery(actor, isSystemAdmin = false, id)
+            assertThat(cancellation.status).isEqualTo("SUCCEEDED")
+            assertThat(cancellation.message).contains("already finished")
+            val replay = manager.submitQuery(actor, null, request, policy, idempotencyKey = "retry", actorId = actor)
+            assertThat(replay.executionId).isEqualTo(id)
+            assertThat(replay.status).isEqualTo("SUCCEEDED")
+            assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM terminal_audit_retry_writes", Int::class.java)).isEqualTo(1)
+            assertThat(manager.getQueryResults(actor, false, id, QueryResultsRequest()).rows).containsExactly(listOf("1"))
+            assertThat(queryHistoryRepository.findByExecutionId(id)?.rowCount).isEqualTo(1)
+            val events = authAuditEventStore.snapshot().filter { it.details["executionId"] == id }
+            assertThat(events.filter { it.type == "query.execute" && it.outcome == "succeeded" }).hasSize(1)
+            assertThat(events.filter { it.type == "query.cancel" }).isEmpty()
+        } finally {
+            manager.shutdownGracefully()
+            jdbcTemplate.execute("DROP TABLE terminal_audit_retry_writes")
+        }
+    }
+
+    @Test
     fun `postgres read with generate series returns real rows and expression values`() {
         val actor = "postgres-cursor-user"
         val manager =
@@ -681,7 +766,7 @@ class QueryAdmissionPostgresTests {
             queryExecutionLimitPolicy = queryExecutionLimitPolicy,
             queryHistoryRepository = queryHistoryRepository,
             queryRuntimeRepository = queryRuntimeRepository,
-            queryCancellationStore = queryCancellationStore,
+            queryExecutionStore = queryExecutionStore,
             queryAdmissionService = queryAdmissionService,
             persistedQueryResultAccessService = persistedQueryResultAccessService,
             applicationInstanceId = requesterInstanceId,

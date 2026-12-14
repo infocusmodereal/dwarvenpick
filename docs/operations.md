@@ -49,6 +49,44 @@ The database marker records that a write may have reached JDBC. A failure
 or lost worker after that point leaves the outcome uncertain until an operator
 verifies it on the target database.
 
+## Query history and result sessions
+
+Flyway V9 builds the idle-result lookup index on `query_runtime_executions`
+during startup. On PostgreSQL, this standard index build blocks writes to the
+table until the migration commits. Allow for contention on query admission,
+heartbeats, and completion during a rolling upgrade. For a large runtime table,
+schedule startup during a low-traffic window. [PostgreSQL index builds](https://www.postgresql.org/docs/16/sql-createindex.html#SQL-CREATEINDEX-CONCURRENTLY)
+
+After all replicas are upgraded, an execution's terminal status, history entry,
+and `query.execute` audit event commit together in the metadata database.
+Admission and scheduled cleanup both recover stale executions. A metadata write
+failure can delay completion while the worker retries recording the outcome.
+Recovery never reruns submitted SQL. If a lost worker may have started a write,
+check the target database before submitting it again.
+
+Each replica can expire idle result pages from the shared database, including
+after a restart. Page fetches and CSV export heartbeats extend the idle window.
+Query History keeps the outcome, completion time, and final row and column
+counts after result pages expire. Runtime retention still removes terminal
+executions with no recent result access. If result pages become unavailable
+during CSV streaming, the export fails explicitly.
+
+The upgrade leaves existing history records as stored. While the corresponding
+runtime records are still retained, use this metadata query to find history
+entries left active by an older backend. For write outcomes, verify against the
+target database and any retained audit events.
+
+```sql
+SELECT r.execution_id, r.status AS runtime_status, h.status AS history_status,
+       r.completed_at, r.write_started
+FROM query_runtime_executions AS r
+JOIN query_history AS h ON h.execution_id = r.execution_id
+WHERE r.status IN ('SUCCEEDED', 'FAILED', 'CANCELED')
+  AND h.status IN ('QUEUED', 'RUNNING')
+ORDER BY r.completed_at DESC
+LIMIT 100;
+```
+
 ## Identity and revision integrity upgrade
 
 Apply V6 and V7 with application writers stopped, then deploy backend and frontend
@@ -76,9 +114,3 @@ Missing revisions return 428; stale revisions return 409 without changing the sc
 or adding a version. Reload and reconcile edits before retrying. Writes and their
 versions commit together, with database row locking and unique revision numbers.
 Old saved browser tabs without a revision must reopen the script before saving.
-
-Runtime retention removes only terminal executions with no recent result access.
-Stale owner recovery continues to cancel abandoned queries and rejects late result
-writes. A database outage is surfaced as an error rather than result expiration.
-An export whose results expire between pages fails explicitly; partial output must
-not be treated as a complete export. This does not provide an unlimited export lease.

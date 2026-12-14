@@ -20,9 +20,9 @@ class QueryHistoryRepository(
 
     @Transactional
     fun save(record: QueryHistoryRecord) {
-        val existing = findByExecutionId(record.executionId)
+        val existing = findByExecutionId(record.executionId, lock = true)
         val recordToPersist =
-            if (existing?.queryTextRedacted == true) {
+            if (record.queryTextRedacted || existing?.queryTextRedacted == true) {
                 record.copy(queryText = null, queryTextRedacted = true)
             } else {
                 record.copy(queryText = existing?.queryText ?: record.queryText)
@@ -172,7 +172,10 @@ class QueryHistoryRepository(
         namedParameterJdbcTemplate.update("DELETE FROM query_history", emptyMap<String, Any>())
     }
 
-    internal fun findByExecutionId(executionId: String): QueryHistoryRecord? =
+    internal fun findByExecutionId(
+        executionId: String,
+        lock: Boolean = false,
+    ): QueryHistoryRecord? =
         try {
             namedParameterJdbcTemplate.queryForObject(
                 """
@@ -199,7 +202,7 @@ class QueryHistoryRepository(
                   completed_at
                 FROM query_history
                 WHERE execution_id = :executionId
-                """.trimIndent(),
+                """.trimIndent() + if (lock) " FOR UPDATE" else "",
                 mapOf("executionId" to executionId),
                 rowMapper,
             )
