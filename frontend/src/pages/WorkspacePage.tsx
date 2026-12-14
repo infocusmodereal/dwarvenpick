@@ -36,7 +36,7 @@ import {
     selectEffectiveCredentialProfilePolicy
 } from '../workbench/credentialProfilePolicy';
 import { MoonIcon, SunIcon } from '../components/ThemeIcons';
-import { statementAtCursor } from '../sql/statementSplitter';
+import { resolveEditorRunTarget } from '../workbench/sqlEditorRunTarget';
 import { useTheme } from '../theme/ThemeContext';
 import { createPortal } from 'react-dom';
 import type {
@@ -3241,47 +3241,13 @@ export default function WorkspacePage() {
         ]
     );
 
-    const resolveRunnableSqlForTab = useCallback((tab: WorkspaceTab) => {
-        const editor = editorRef.current;
-        const model = editor?.getModel();
-        const selection = editor?.getSelection();
-
-        const fallback = fallbackEditorRef.current;
-        if (fallback) {
-            const selectedSql = fallback.value.slice(
-                fallback.selectionStart,
-                fallback.selectionEnd
-            );
-            if (selectedSql) return { sql: selectedSql, mode: 'selection' as const };
-            const statement = statementAtCursor(fallback.value, fallback.selectionStart);
-            return { sql: statement?.sql ?? '', mode: 'statement' as const };
+    const resolveRunnableSql = useCallback(() => {
+        const target = resolveEditorRunTarget(editorRef.current, fallbackEditorRef.current);
+        if (!target) {
+            showWorkbenchNotice('Wait for the SQL editor to load, then try again.', 'warning');
         }
-        if (model && selection && !selection.isEmpty()) {
-            return {
-                sql: model.getValueInRange(selection),
-                mode: 'selection' as const
-            };
-        }
-
-        if (model) {
-            const position = editor?.getPosition();
-            if (position) {
-                const cursorOffset = model.getOffsetAt(position);
-                const statement = statementAtCursor(tab.queryText, cursorOffset);
-                if (statement?.sql.trim()) {
-                    return {
-                        sql: statement.sql,
-                        mode: 'statement' as const
-                    };
-                }
-            }
-        }
-
-        return {
-            sql: tab.queryText,
-            mode: 'all' as const
-        };
-    }, []);
+        return target;
+    }, [showWorkbenchNotice]);
 
     const handleRunScript = useCallback(() => {
         if (!activeTab) {
@@ -3296,17 +3262,22 @@ export default function WorkspacePage() {
             return;
         }
 
-        const resolvedSql = resolveRunnableSqlForTab(activeTab);
-        void executeSqlForTab(activeTab.id, resolvedSql.sql, resolvedSql.mode);
-    }, [activeTab, executeSqlForTab, resolveRunnableSqlForTab]);
+        const target = resolveRunnableSql();
+        if (target) {
+            void executeSqlForTab(activeTab.id, target.sql, target.mode);
+        }
+    }, [activeTab, executeSqlForTab, resolveRunnableSql]);
 
     const handleExplain = useCallback(() => {
         if (!activeTab) {
             return;
         }
 
-        const resolvedSql = resolveRunnableSqlForTab(activeTab);
-        const sqlToExplain = resolvedSql.sql.trim();
+        const target = resolveRunnableSql();
+        if (!target) {
+            return;
+        }
+        const sqlToExplain = target.sql.trim();
         if (!sqlToExplain) {
             showWorkbenchNotice('Select SQL text first, or use Run All.', 'warning');
             return;
@@ -3316,7 +3287,7 @@ export default function WorkspacePage() {
             ? sqlToExplain
             : `EXPLAIN ${sqlToExplain}`;
         void executeSqlForTab(activeTab.id, explainSql, 'explain', 'explain');
-    }, [activeTab, executeSqlForTab, resolveRunnableSqlForTab, showWorkbenchNotice]);
+    }, [activeTab, executeSqlForTab, resolveRunnableSql, showWorkbenchNotice]);
 
     const writeTextToClipboard = useCallback(async (value: string) => {
         if (navigator.clipboard?.writeText) {
@@ -3531,8 +3502,11 @@ export default function WorkspacePage() {
             return;
         }
 
-        const resolvedSql = resolveRunnableSqlForTab(activeTab);
-        const sql = resolvedSql.sql.trim();
+        const target = resolveRunnableSql();
+        if (!target) {
+            return;
+        }
+        const sql = target.sql.trim();
         if (!sql) {
             setSqlValidation({
                 valid: false,
@@ -3584,7 +3558,7 @@ export default function WorkspacePage() {
         fetchCsrfToken,
         isSystemAdmin,
         readFriendlyError,
-        resolveRunnableSqlForTab
+        resolveRunnableSql
     ]);
 
     const persistResourceTabContent = useCallback(
@@ -4322,6 +4296,9 @@ export default function WorkspacePage() {
         ];
 
         editorInstance.onDidDispose(() => {
+            if (editorRef.current === editorInstance) {
+                editorRef.current = null;
+            }
             disposables.forEach((disposable) => disposable.dispose());
         });
     };
@@ -6439,34 +6416,15 @@ export default function WorkspacePage() {
                                         hasSelection={editorCursorLegend.selectedChars > 0}
                                         onRun={handleRunSelection}
                                         onSelection={() => {
-                                            const fallback = fallbackEditorRef.current;
-                                            if (
-                                                activeTab &&
-                                                fallback &&
-                                                fallback.selectionEnd > fallback.selectionStart
-                                            ) {
-                                                void executeSqlForTab(
-                                                    activeTab.id,
-                                                    fallback.value.slice(
-                                                        fallback.selectionStart,
-                                                        fallback.selectionEnd
-                                                    ),
-                                                    'selection'
-                                                );
+                                            if (!activeTab) {
                                                 return;
                                             }
-                                            const model = editorRef.current?.getModel();
-                                            const selection = editorRef.current?.getSelection();
-                                            if (
-                                                activeTab &&
-                                                model &&
-                                                selection &&
-                                                !selection.isEmpty()
-                                            ) {
+                                            const target = resolveRunnableSql();
+                                            if (target?.mode === 'selection') {
                                                 void executeSqlForTab(
                                                     activeTab.id,
-                                                    model.getValueInRange(selection),
-                                                    'selection'
+                                                    target.sql,
+                                                    target.mode
                                                 );
                                             }
                                         }}

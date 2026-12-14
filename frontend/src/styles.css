@@ -3653,6 +3653,10 @@ button:disabled {
     font-family: 'JetBrains Mono', 'IBM Plex Mono', monospace !important;
 }
 
+.monaco-frame .monaco-editor .sql-run-target {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
 .monaco-editor .suggest-widget,
 .monaco-editor .monaco-hover,
 .monaco-editor .parameter-hints-widget {
