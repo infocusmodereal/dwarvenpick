@@ -170,8 +170,9 @@ export, and the backend CSV row cap applies. Unless `--quiet` is set, the CLI pr
 reported cap before download. Table and JSON output continue to use paginated result retrieval.
 
 If a server row, buffer-size, or cell-size limit truncates the results, `query` and `run` withhold the output and
-exit nonzero by default. The query already ran. Check Query History before retrying a write. Pass `--allow-partial`
-to output the available results in any format. The CLI warns on stderr even with `--quiet`.
+exit with code `3` by default. The query succeeded. Configure automation to treat code `3` as terminal and skip
+resubmission. Check Query History before retrying a write. Pass `--allow-partial` to output the available results in
+any format. The CLI warns on stderr even with `--quiet`.
 
 Use a credential profile override:
 

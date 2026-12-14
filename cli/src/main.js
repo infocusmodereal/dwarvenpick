@@ -9,6 +9,7 @@ export { streamCsvExport, streamResults } from './query-output.js';
 export { authenticate, QueryInterruptedError, waitForQuery } from './query-session.js';
 
 const packageMetadata = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+const PARTIAL_RESULTS_EXIT_CODE = 3;
 
 export async function main(argv = process.argv.slice(2), env = process.env, streams = process) {
   const parsed = parseArgs(argv);
@@ -153,9 +154,11 @@ function createResultLimitCheck(executionId, allowPartial, stderr) {
 
     const message = `Query ${executionId} succeeded. The server truncated its results.`;
     if (allowPartial !== true) {
-      throw new Error(
+      const error = new Error(
         `${message} Check Query History before retrying a write. Partial output requires --allow-partial.`,
       );
+      error.exitCode = PARTIAL_RESULTS_EXIT_CODE;
+      throw error;
     }
 
     stderr.write(`Warning: ${message}\n`);
@@ -215,6 +218,10 @@ Output options:
   --quiet                     Suppress progress messages
   -h, --help                  Show help
   -v, --version               Show version
+
+Query exit status
+  ${PARTIAL_RESULTS_EXIT_CODE}  The query succeeded and the CLI withheld truncated results.
+     Treat this as terminal and skip automatic resubmission.
 `;
 }
 

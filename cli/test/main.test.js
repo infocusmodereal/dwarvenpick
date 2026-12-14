@@ -170,6 +170,7 @@ test('runQuery rejects partial results before requesting output and submits a wr
       recordingStreams(writes),
     ),
     (error) => {
+      assert.equal(error.exitCode, 3);
       assert.match(error.message, /Query exec-partial succeeded/);
       assert.match(error.message, /truncated/);
       assert.match(error.message, /before retrying a write/);
