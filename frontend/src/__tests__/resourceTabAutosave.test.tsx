@@ -308,13 +308,13 @@ describe('saving a linked Workbench tab', () => {
         }
     });
 
-    it('preserves a draft when the server revision matches its SQL but uses a different connection', async () => {
+    it('preserves a draft when the server revision matches its SQL but is missing its connection', async () => {
         let server: ResourceScriptResponse = savedScript;
         const patch = vi.fn<Patch>().mockImplementationOnce(async () => {
             server = {
                 ...savedScript,
                 sql: 'SELECT 2;',
-                datasourceId: 'backup',
+                datasourceId: null,
                 currentRevision: 5
             };
             throw new Error('Reply lost.');
@@ -372,5 +372,47 @@ describe('saving a linked Workbench tab', () => {
         expect(await screen.findByText(/The saved script has changed/)).toBeInTheDocument();
         expect(editor).toHaveValue('SELECT 9;');
         expect(patch).not.toHaveBeenCalled();
+    });
+
+    it('closes an unchanged restored unbound script without issuing a write', async () => {
+        const patch = vi.fn<Patch>().mockResolvedValue(new Response(null, { status: 403 }));
+        startWorkspace(patch, {
+            readScript: () => ({
+                ...savedScript,
+                datasourceId: null,
+                permissions: { ...savedScript.permissions, canEdit: false }
+            })
+        });
+        await screen.findByRole('textbox', { name: 'SQL editor' });
+
+        closeScriptTab();
+        await waitFor(() =>
+            expect(screen.queryByRole('tab', { name: 'Orders' })).not.toBeInTheDocument()
+        );
+        expect(patch).not.toHaveBeenCalled();
+    });
+
+    it('saves a connection deliberately selected after restoring an unbound script', async () => {
+        const patch = vi
+            .fn<Patch>()
+            .mockResolvedValue(
+                Response.json({ ...savedScript, datasourceId: 'backup', currentRevision: 5 })
+            );
+        startWorkspace(patch, { readScript: () => ({ ...savedScript, datasourceId: null }) });
+        await screen.findByRole('textbox', { name: 'SQL editor' });
+
+        vi.spyOn(window, 'confirm').mockReturnValue(true);
+        fireEvent.click(screen.getByRole('button', { name: 'Active tab connection' }));
+        fireEvent.click(screen.getByRole('option', { name: 'Backup' }));
+        closeScriptTab();
+
+        await waitFor(() =>
+            expect(screen.queryByRole('tab', { name: 'Orders' })).not.toBeInTheDocument()
+        );
+        expect(patch).toHaveBeenCalledOnce();
+        expect(patch).toHaveBeenLastCalledWith(
+            expect.objectContaining({ datasourceId: 'backup', expectedRevision: 4 }),
+            expect.anything()
+        );
     });
 });

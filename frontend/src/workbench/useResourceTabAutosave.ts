@@ -7,6 +7,7 @@ type AutosaveState = { saving: true } | { error: string };
 
 type ObservedDraft = {
     snapshot: string;
+    initialDatasourceId: string;
     timer?: number;
 };
 
@@ -144,11 +145,16 @@ export function useResourceTabAutosave({
             if (resource.resourceId !== tab.resourceId) {
                 throw new Error('Unable to verify the saved script. Retry the save.');
             }
+            // Restored drafts use their original editor connection as the fallback.
+            // Write confirmation compares the script's actual connection.
+            const fallbackDatasourceId = attempts
+                ? ''
+                : (observed.current.get(tab.id)?.initialDatasourceId ?? tab.datasourceId);
             const serverSnapshot = snapshotFor({
                 ...tab,
                 resourceTitle: resource.title,
                 queryText: resource.sql,
-                datasourceId: resource.datasourceId ?? ''
+                datasourceId: resource.datasourceId ?? fallbackDatasourceId
             });
             if (attempts) {
                 if (resource.currentRevision === attempts.resourceRevision) return 'write';
@@ -313,7 +319,10 @@ export function useResourceTabAutosave({
             if (previous?.snapshot === snapshot) continue;
 
             window.clearTimeout(previous?.timer);
-            const draft: ObservedDraft = { snapshot };
+            const draft: ObservedDraft = {
+                snapshot,
+                initialDatasourceId: previous?.initialDatasourceId ?? tab.datasourceId
+            };
             observed.current.set(tab.id, draft);
             if (pending.current.has(tab.id)) continue;
             updateState(tab.id);
