@@ -81,8 +81,9 @@ escaping. Spreadsheet applications can change CSV interpretation when re-saving.
 - Edit mode includes version history so owners can review and restore previous saved revisions.
 
 **Run** uses the saved SQL and the connection shown in the preview. Review the full SQL before running if the preview
-is abbreviated or the saved revision changed. If an open editor tab differs, choose the saved revision in a separate
-local tab, use the editor version, or cancel. The editor tab keeps its draft and original revision.
+is abbreviated or the saved revision changed. You can cancel the check while it is pending. It times out after
+10 seconds. If an open editor tab differs, choose the saved revision in a separate local tab, use the editor version,
+or cancel. The editor tab keeps its draft and original revision.
 
 ## Execution and results
 

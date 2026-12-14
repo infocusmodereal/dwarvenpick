@@ -115,6 +115,7 @@ export default function ScriptLibrary({
     const folderLocation = useRef<HTMLSpanElement>(null);
     const pageTitle = useRef<HTMLHeadingElement>(null);
     const tableWrap = useRef<HTMLDivElement>(null);
+    const cancelPendingRequest = useRef<HTMLButtonElement>(null);
     const conflictActions = useRef<HTMLDivElement>(null);
     const focusLocation = useRef(false);
     const searching = Boolean(resourceSearchInput.trim());
@@ -185,8 +186,9 @@ export default function ScriptLibrary({
     const savedVersionAction = `${conflictVerb} saved revision`;
     const editorVersionAction = `${conflictVerb} editor version`;
     useLayoutEffect(() => {
-        if (conflict) conflictActions.current?.focus();
-    }, [conflict]);
+        if (openingResource) cancelPendingRequest.current?.focus();
+        else if (conflict) conflictActions.current?.focus();
+    }, [conflict, openingResource]);
     const requestOpen = (runImmediately: boolean, useSavedVersion = false) => {
         if (selected) {
             onOpenResource({
@@ -516,36 +518,55 @@ export default function ScriptLibrary({
                                         />
                                     </>
                                 )}
-                                <HistoryDisclosure
-                                    label="More actions"
-                                    end
-                                    trigger={<EditorTabMenuIcon />}
-                                >
-                                    {selected.permissions.canShare && (
-                                        <button
-                                            type="button"
-                                            onClick={() => onEditResource(selected)}
-                                        >
-                                            Edit
-                                        </button>
-                                    )}
-                                    <button
-                                        type="button"
-                                        onClick={() => onDuplicateResource(selected)}
+                                {!openingResource && (
+                                    <HistoryDisclosure
+                                        label="More actions"
+                                        end
+                                        trigger={<EditorTabMenuIcon />}
                                     >
-                                        Duplicate
-                                    </button>
-                                    {selected.permissions.canDelete && (
+                                        {selected.permissions.canShare && (
+                                            <button
+                                                type="button"
+                                                onClick={() => onEditResource(selected)}
+                                            >
+                                                Edit
+                                            </button>
+                                        )}
                                         <button
                                             type="button"
-                                            className="script-delete"
-                                            onClick={() => onDeleteResource(selected.resourceId)}
+                                            onClick={() => onDuplicateResource(selected)}
                                         >
-                                            Delete
+                                            Duplicate
                                         </button>
-                                    )}
-                                </HistoryDisclosure>
+                                        {selected.permissions.canDelete && (
+                                            <button
+                                                type="button"
+                                                className="script-delete"
+                                                onClick={() =>
+                                                    onDeleteResource(selected.resourceId)
+                                                }
+                                            >
+                                                Delete
+                                            </button>
+                                        )}
+                                    </HistoryDisclosure>
+                                )}
                             </div>
+                            {openingResource && (
+                                <div className="history-detail-actions script-detail-actions">
+                                    <InlineNotice tone="info">
+                                        Checking saved script...
+                                    </InlineNotice>
+                                    <button
+                                        ref={cancelPendingRequest}
+                                        type="button"
+                                        className="history-clear"
+                                        onClick={onCancelResourceOpen}
+                                    >
+                                        Cancel
+                                    </button>
+                                </div>
+                            )}
                             <h4 className="script-preview-label">
                                 {conflict ? 'Saved SQL' : 'SQL preview'}
                             </h4>

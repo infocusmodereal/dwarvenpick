@@ -158,7 +158,10 @@ function renderWorkspace() {
 }
 
 describe('Scripts preview', () => {
-    afterEach(() => vi.unstubAllGlobals());
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+    });
 
     it('runs the chosen saved revision without rebasing the open editor tab', async () => {
         const { script, queries, savedEdits, autosaves } = mockScriptRequests();
@@ -244,6 +247,10 @@ describe('Scripts preview', () => {
         fireEvent.click(preview.getByRole('button', { name: 'Run' }));
         expect(await preview.findByText(updatedSql)).toBeVisible();
         expect(preview.getByText('South warehouse')).toBeVisible();
+        expect(fetch).toHaveBeenCalledWith(
+            '/api/resources/sales-review',
+            expect.objectContaining({ cache: 'no-store' })
+        );
         expect(queries).not.toHaveBeenCalled();
 
         fireEvent.click(preview.getByRole('button', { name: 'Run' }));
@@ -268,23 +275,48 @@ describe('Scripts preview', () => {
         expect(queries).not.toHaveBeenCalled();
     });
 
-    it('discards a pending Scripts Run after leaving the preview', async () => {
-        const { script, queries, loadScript } = mockScriptRequests();
-        let resolveDetail: ((response: Response) => void) | undefined;
-        loadScript.mockReturnValueOnce(
-            new Promise<Response>((resolve) => {
-                resolveDetail = resolve;
-            })
-        );
-        renderWorkspace();
-        const preview = await inspectSalesReview();
-        fireEvent.click(preview.getByRole('button', { name: 'Run' }));
-        const signal = loadScript.mock.lastCall?.[0];
-        fireEvent.click(screen.getByRole('tab', { name: 'Workbench' }));
-        expect(signal?.aborted).toBe(true);
-        await act(async () => {
-            resolveDetail?.(Response.json(script));
-        });
-        expect(queries).not.toHaveBeenCalled();
-    });
+    it.each(['navigation', 'cancel', 'timeout'])(
+        'discards a pending Scripts Run after %s',
+        async (end) => {
+            const { script, queries, loadScript } = mockScriptRequests();
+            let resolveDetail: ((response: Response) => void) | undefined;
+            loadScript.mockReturnValueOnce(
+                new Promise<Response>((resolve) => {
+                    resolveDetail = resolve;
+                })
+            );
+            renderWorkspace();
+            const preview = await inspectSalesReview();
+            fireEvent.click(preview.getByLabelText('More actions'));
+            expect(preview.getByRole('button', { name: 'Edit' })).toBeVisible();
+            if (end === 'timeout') vi.useFakeTimers();
+            fireEvent.click(preview.getByRole('button', { name: 'Run' }));
+            const signal = loadScript.mock.lastCall?.[0];
+
+            expect(preview.getByRole('status')).toHaveTextContent('Checking saved script');
+            expect(preview.getByRole('button', { name: 'Run' })).toBeDisabled();
+            expect(preview.queryByLabelText('More actions')).not.toBeInTheDocument();
+            const cancel = preview.getByRole('button', { name: 'Cancel' });
+            expect(cancel).toHaveFocus();
+            if (end === 'navigation') {
+                fireEvent.click(screen.getByRole('tab', { name: 'Workbench' }));
+            } else if (end === 'cancel') {
+                fireEvent.click(cancel);
+            } else {
+                await act(async () => vi.advanceTimersByTimeAsync(10_000));
+            }
+            expect(signal?.aborted).toBe(true);
+            if (end !== 'navigation') {
+                expect(preview.getByRole('button', { name: 'Run' })).toBeEnabled();
+            }
+            const timeout = screen.queryByText('Checking the saved script timed out. Try again.');
+            if (end === 'timeout') expect(timeout).toBeVisible();
+            else expect(timeout).not.toBeInTheDocument();
+
+            await act(async () => {
+                resolveDetail?.(Response.json(script));
+            });
+            expect(queries).not.toHaveBeenCalled();
+        }
+    );
 });

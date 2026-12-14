@@ -154,6 +154,7 @@ type SqlEditorComponent = typeof import('../workbench/components/WorkspaceSqlEdi
 const workbenchResultsSizeStorageKey = 'dwarvenpick.workbench.resultsSizePx';
 const workbenchExplorerSizeStorageKey = 'dwarvenpick.workbench.explorerSizePx';
 const resourceSqlPreviewLength = 240;
+const resourceOpenTimeoutMs = 10_000;
 
 type WorkbenchNotice = {
     message: string;
@@ -2479,6 +2480,7 @@ export default function WorkspacePage() {
             const response = await fetch(`/api/resources/${resourceId}`, {
                 method: 'GET',
                 credentials: 'include',
+                cache: 'no-store',
                 signal
             });
             if (!response.ok) {
@@ -4215,15 +4217,26 @@ export default function WorkspacePage() {
             runImmediately,
             useSavedVersion
         }: ResourceOpenRequest) => {
+            if (resourceOpenRequestRef.current) return;
             setResourceError('');
             setResourceEditorConflict(null);
             setOpeningResource(true);
-            resourceOpenRequestRef.current?.abort();
             const request = new AbortController();
             resourceOpenRequestRef.current = request;
+            const deadline = window.performance.now() + resourceOpenTimeoutMs;
+            const expireRequest = () => {
+                if (resourceOpenRequestRef.current !== request) return;
+                handleCancelResourceOpen();
+                setResourceError('Checking the saved script timed out. Try again.');
+            };
+            const timeout = window.setTimeout(expireRequest, resourceOpenTimeoutMs);
+            const clearDeadline = () => window.clearTimeout(timeout);
+            request.signal.addEventListener('abort', clearDeadline, { once: true });
+
             let resource: ResourceScriptResponse;
             try {
                 resource = await loadResourceDetail(summary.resourceId, request.signal);
+                if (window.performance.now() >= deadline) expireRequest();
             } catch (error) {
                 if (request.signal.aborted) return;
                 const message =
@@ -4231,6 +4244,7 @@ export default function WorkspacePage() {
                 setResourceError(message);
                 return;
             } finally {
+                clearDeadline();
                 if (resourceOpenRequestRef.current === request) {
                     resourceOpenRequestRef.current = null;
                     setOpeningResource(false);
@@ -4310,6 +4324,7 @@ export default function WorkspacePage() {
             openResourceTab(tab, runImmediately, true);
         },
         [
+            handleCancelResourceOpen,
             loadResourceDetail,
             openResourceTab,
             replaceVisibleResource,
@@ -4323,6 +4338,7 @@ export default function WorkspacePage() {
 
     const handleUseResourceEditorVersion = useCallback(
         ({ resourceId, editor, runImmediately }: ResourceEditorConflict) => {
+            if (resourceOpenRequestRef.current) return;
             const tab = workspaceTabsRef.current.find((candidate) => candidate.id === editor.id);
             setResourceEditorConflict(null);
             if (
