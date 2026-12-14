@@ -17,10 +17,13 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.extension.ExtendWith
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.test.context.DynamicPropertyRegistry
@@ -565,7 +568,8 @@ class QueryAdmissionPostgresTests {
     }
 
     @Test
-    fun `a rejected terminal audit rolls back metadata and retry preserves the original write`() {
+    @ExtendWith(OutputCaptureExtension::class)
+    fun `a rejected terminal audit rolls back metadata and retry preserves the original write`(output: CapturedOutput) {
         val actor = "terminal-audit-retry-user"
         val manager =
             newManager(
@@ -591,9 +595,14 @@ class QueryAdmissionPostgresTests {
             val id =
                 try {
                     val submitted = manager.submitQuery(actor, null, request, policy, idempotencyKey = "retry", actorId = actor)
+                    val warning = "Query completion persistence failed for executionId=${submitted.executionId}"
                     val deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos()
-                    while (auditFailures.count() == initialAuditFailures && System.nanoTime() < deadline) Thread.sleep(25)
+                    while (!output.all.contains(warning) && System.nanoTime() < deadline) Thread.sleep(25)
                     assertThat(auditFailures.count()).isGreaterThan(initialAuditFailures)
+                    val completionWarning = output.all.lineSequence().firstOrNull { it.contains(warning) }
+                    assertThat(completionWarning)
+                        .contains("$warning exceptionType=DataIntegrityViolationException")
+                        .doesNotContain(actor, "Failing row contains", "INSERT INTO auth_audit_events")
                     assertThat(queryRuntimeRepository.findMetadata(submitted.executionId)?.status).isEqualTo(QueryExecutionStatus.RUNNING)
                     assertThat(queryHistoryRepository.findByExecutionId(submitted.executionId)?.status)
                         .isEqualTo(QueryExecutionStatus.RUNNING)

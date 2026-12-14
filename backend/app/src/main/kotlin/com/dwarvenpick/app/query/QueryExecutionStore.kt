@@ -12,6 +12,26 @@ data class QueryCompletionResult(
     val transitioned: Boolean,
 )
 
+internal class QueryCompletionPersistenceException(
+    val executionId: String,
+    val exceptionType: String,
+) : RuntimeException("Query completion persistence failed for executionId=$executionId exceptionType=$exceptionType")
+
+internal inline fun <T> withSafeCompletionFailure(
+    executionId: String,
+    persist: () -> T,
+): T =
+    try {
+        persist()
+    } catch (exception: QueryResultIntegrityException) {
+        throw exception
+    } catch (exception: QueryRuntimeWriteRejectedException) {
+        throw exception
+    } catch (exception: Exception) {
+        // Database errors can embed query text, result values, or audit details.
+        throw QueryCompletionPersistenceException(executionId, exception.javaClass.simpleName)
+    }
+
 @Service
 class QueryExecutionStore(
     private val runtime: QueryRuntimeRepository,
@@ -71,7 +91,7 @@ class QueryExecutionStore(
         val stale = runtime.lockStaleActiveExecutions(cutoff, maxRows)
         val completedAt = Instant.now()
         stale.forEach { record ->
-            finishLocked(
+            val update =
                 QueryRuntimeExecutionUpdate(
                     executionId = record.executionId,
                     ownerInstanceId = record.ownerInstanceId,
@@ -88,10 +108,10 @@ class QueryExecutionStore(
                     lastAccessedAt = record.lastAccessedAt,
                     cancelRequested = true,
                     heartbeatAt = record.heartbeatAt,
-                ),
-                finalPage = null,
-                reason = "stale_owner",
-            )
+                )
+            withSafeCompletionFailure(record.executionId) {
+                finishLocked(update, finalPage = null, reason = "stale_owner")
+            }
         }
         return stale.size
     }

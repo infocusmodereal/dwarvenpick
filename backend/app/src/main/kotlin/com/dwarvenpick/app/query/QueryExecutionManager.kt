@@ -349,7 +349,7 @@ class QueryExecutionManager(
                 }
                 persistCompletion(record)
             } catch (cleanupFailure: Exception) {
-                exception.addSuppressed(cleanupFailure)
+                logCompletionFailure("Query completion persistence failed", record.executionId, cleanupFailure)
             }
             throw exception
         }
@@ -688,7 +688,7 @@ class QueryExecutionManager(
                         virtualExecutor.submit {
                             runCatching {
                                 cancelQuery(record.actor, isSystemAdmin = true, executionId)
-                            }.onFailure { logger.warn("Timed-out query cancellation failed for executionId={}", executionId, it) }
+                            }.onFailure { logCompletionFailure("Timed-out query cancellation failed", executionId, it) }
                         }
                     }
                 }
@@ -705,7 +705,12 @@ class QueryExecutionManager(
         }
         refreshExportAccess(now)
         queryRuntimeRepository.expireIdleResults(now.minusSeconds(resultTtlSeconds))
-        queryExecutionStore.recoverStaleExecutions(staleCutoff)
+        try {
+            queryExecutionStore.recoverStaleExecutions(staleCutoff)
+        } catch (exception: Exception) {
+            val executionId = (exception as? QueryCompletionPersistenceException)?.executionId
+            logCompletionFailure("Stale query recovery failed", executionId, exception)
+        }
         queryRuntimeRepository.pruneOlderThan(now.minusSeconds(retentionSeconds))
     }
 
@@ -1511,7 +1516,16 @@ class QueryExecutionManager(
 
     private fun retryCompletion(record: QueryExecutionRecord) {
         runCatching { persistCompletion(record) }
-            .onFailure { logger.warn("Query completion persistence failed for executionId={}", record.executionId, it) }
+            .onFailure { logCompletionFailure("Query completion persistence failed", record.executionId, it) }
+    }
+
+    private fun logCompletionFailure(
+        message: String,
+        executionId: String?,
+        exception: Throwable,
+    ) {
+        val exceptionType = (exception as? QueryCompletionPersistenceException)?.exceptionType ?: exception.javaClass.simpleName
+        logger.warn("{} for executionId={} exceptionType={}", message, executionId ?: "unknown", exceptionType)
     }
 
     private fun persistCompletion(record: QueryExecutionRecord) {
@@ -1528,12 +1542,14 @@ class QueryExecutionManager(
                     )
                 record.pendingCompletion = pending
                 val result =
-                    try {
-                        queryExecutionStore.finish(pending.update, pending.finalPage, pending.reason)
-                    } catch (exception: QueryResultIntegrityException) {
-                        val failure = failedCompletion(record, sanitizeErrorMessage(exception.message.orEmpty()), "execution_error")
-                        record.pendingCompletion = failure
-                        queryExecutionStore.finish(failure.update, reason = failure.reason)
+                    withSafeCompletionFailure(record.executionId) {
+                        try {
+                            queryExecutionStore.finish(pending.update, pending.finalPage, pending.reason)
+                        } catch (exception: QueryResultIntegrityException) {
+                            val failure = failedCompletion(record, sanitizeErrorMessage(exception.message.orEmpty()), "execution_error")
+                            record.pendingCompletion = failure
+                            queryExecutionStore.finish(failure.update, reason = failure.reason)
+                        }
                     }
                 val failureKind = record.pendingCompletion?.failureKind ?: "none"
                 record.pendingCompletion = null
@@ -1556,13 +1572,12 @@ class QueryExecutionManager(
         recordExecutionOutcomeMetric(record, outcome, if (completion.status == QueryExecutionStatus.FAILED) failureKind else "none")
         val log = if (completion.status == QueryExecutionStatus.FAILED) logger.atWarn() else logger.atInfo()
         log.log(
-            "query_execution {} executionId={} actor={} datasourceId={} rows={} message={}",
+            "query_execution {} executionId={} actor={} datasourceId={} rows={}",
             outcome,
             record.executionId,
             record.actor,
             record.datasourceId,
             completion.rowCount,
-            completion.errorSummary ?: completion.message,
         )
     }
 
@@ -1712,7 +1727,7 @@ class QueryExecutionManager(
                 RemoteQueryControlAction.KILL -> "Query killed by a remote admin request."
             }
         runCatching { stopExecution(record, message) }
-            .onFailure { logger.warn("Remote query cancellation failed for executionId={}", record.executionId, it) }
+            .onFailure { logCompletionFailure("Remote query cancellation failed", record.executionId, it) }
     }
 
     private fun stopExecution(

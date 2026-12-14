@@ -51,6 +51,12 @@ verifies it on the target database.
 
 ## Query history and result sessions
 
+Flyway V9 builds the idle-result lookup index on `query_runtime_executions`
+during startup. On PostgreSQL, this standard index build blocks writes to the
+table until the migration commits. Allow for contention on query admission,
+heartbeats, and completion during a rolling upgrade. For a large runtime table,
+schedule startup during a low-traffic window. [PostgreSQL index builds](https://www.postgresql.org/docs/16/sql-createindex.html#SQL-CREATEINDEX-CONCURRENTLY)
+
 After all replicas are upgraded, an execution's terminal status, history entry,
 and `query.execute` audit event commit together in the metadata database.
 Admission and scheduled cleanup both recover stale executions. A metadata write
