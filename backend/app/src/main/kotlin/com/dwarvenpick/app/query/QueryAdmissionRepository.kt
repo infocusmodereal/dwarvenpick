@@ -65,6 +65,7 @@ class QueryAdmissionRepository(
     dataSource: DataSource,
     transactionManager: PlatformTransactionManager,
     private val queryRuntimeRepository: QueryRuntimeRepository,
+    private val queryExecutionStore: QueryExecutionStore,
     @Value("\${dwarvenpick.query.admission-timeout-seconds:10}") admissionTimeoutSeconds: Int,
 ) {
     private val namedParameterJdbcTemplate = NamedParameterJdbcTemplate(jdbcTemplate)
@@ -103,11 +104,7 @@ class QueryAdmissionRepository(
                 check(TransactionSynchronizationManager.isActualTransactionActive()) {
                     "Query admission requires an active metadata database transaction."
                 }
-                queryRuntimeRepository.markStaleActiveExecutions(
-                    staleCutoff,
-                    LOST_QUERY_OUTCOME_MESSAGE,
-                    maxRows = ADMISSION_STALE_CLEANUP_LIMIT,
-                )
+                queryExecutionStore.recoverStaleExecutions(staleCutoff)
                 if (acquireDatabaseLocks && !tryAcquirePostgresLocks(record.actor)) {
                     return@execute QueryAdmissionDecision.Contended
                 }
@@ -197,7 +194,7 @@ class QueryAdmissionRepository(
             return QueryAdmissionDecision.Limited(QueryAdmissionScope.GLOBAL, limits.global)
         }
 
-        queryRuntimeRepository.insertInitial(record)
+        queryExecutionStore.admit(record)
         return QueryAdmissionDecision.Admitted
     }
 
@@ -226,9 +223,5 @@ class QueryAdmissionRepository(
             fun fromProductName(productName: String): QueryAdmissionDialect =
                 if (productName.equals("PostgreSQL", ignoreCase = true)) POSTGRESQL else LOCAL
         }
-    }
-
-    private companion object {
-        const val ADMISSION_STALE_CLEANUP_LIMIT = 50
     }
 }

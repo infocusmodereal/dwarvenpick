@@ -931,7 +931,10 @@ class DwarvenpickApplicationTests {
         }
         assertThat(String(exportWithoutHeadersOutput.toByteArray(), Charsets.UTF_8)).isEqualTo("1\n2\n3\n")
 
-        ageLiveExecution(executionId, Instant.now().minusSeconds(3_600))
+        val history = requireNotNull(queryHistoryRepository.findByExecutionId(executionId))
+        assertThat(history.rowCount).isEqualTo(3)
+        assertThat(history.columnCount).isEqualTo(1)
+        queryRuntimeRepository.updateLastAccessed(executionId, Instant.now().minusSeconds(3_600))
         queryExecutionManager.cleanupExpiredSessions()
         assertThrows(QueryResultsExpiredException::class.java) {
             queryExecutionManager.prepareCsvExport(
@@ -942,6 +945,7 @@ class DwarvenpickApplicationTests {
                 maxExportRows = 5000,
             )
         }
+        assertThat(queryHistoryRepository.findByExecutionId(executionId)).isEqualTo(history)
     }
 
     @Test
@@ -1078,7 +1082,7 @@ class DwarvenpickApplicationTests {
                 maxExportRows = 5000,
             )
         queryExecutionManager.startCsvExport(executionId)
-        ageLiveExecution(executionId, Instant.now().minusSeconds(3_600))
+        queryRuntimeRepository.updateLastAccessed(executionId, Instant.now().minusSeconds(3_600))
         queryExecutionManager.cleanupExpiredSessions()
 
         val outputStream = ByteArrayOutputStream()
@@ -1557,25 +1561,6 @@ class DwarvenpickApplicationTests {
         result: MvcResult,
         path: String,
     ): String = JsonPath.parse(result.response.contentAsString).read(path)
-
-    @Suppress("UNCHECKED_CAST")
-    private fun ageLiveExecution(
-        executionId: String,
-        lastAccessedAt: Instant,
-    ) {
-        val executionsField =
-            QueryExecutionManager::class.java.getDeclaredField("executions").apply {
-                isAccessible = true
-            }
-        val executions = executionsField.get(queryExecutionManager) as Map<String, Any>
-        val record = executions[executionId] ?: throw AssertionError("Expected live execution $executionId")
-        val lastAccessedField =
-            record.javaClass.getDeclaredField("lastAccessedAt").apply {
-                isAccessible = true
-            }
-        lastAccessedField.set(record, lastAccessedAt)
-        queryRuntimeRepository.updateLastAccessed(executionId, lastAccessedAt)
-    }
 
     private fun MvcResult.toSessionCookies(): Array<Cookie> {
         val sessionCookies =

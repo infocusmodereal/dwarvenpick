@@ -28,9 +28,19 @@ class QueryRuntimeRepositoryTests {
     @Autowired
     private lateinit var queryAdmissionRepository: QueryAdmissionRepository
 
+    @Autowired
+    private lateinit var queryExecutionStore: QueryExecutionStore
+
+    @Autowired
+    private lateinit var queryHistoryRepository: QueryHistoryRepository
+
+    @Autowired
+    private lateinit var queryExecutionManager: QueryExecutionManager
+
     @BeforeEach
     fun resetRuntime() {
         queryRuntimeRepository.clear()
+        queryHistoryRepository.clear()
     }
 
     @Test
@@ -131,13 +141,17 @@ class QueryRuntimeRepositoryTests {
     }
 
     @Test
-    fun `expiring results clears result pages`() {
+    fun `cleanup expires durable results from another backend`() {
         val record =
             runtimeRecord(executionId = "expire-pages-exec")
-                .copy(rows = (1..3).map { index -> listOf("value-$index") })
+                .copy(
+                    status = QueryExecutionStatus.SUCCEEDED,
+                    rows = (1..3).map { index -> listOf("value-$index") },
+                    lastAccessedAt = Instant.now().minusSeconds(900),
+                )
         queryRuntimeRepository.save(record)
 
-        queryRuntimeRepository.expireResults(record.executionId, "expired")
+        queryExecutionManager.cleanupExpiredSessions()
 
         assertThat(queryRuntimeRepository.countResultPages(record.executionId)).isZero()
         val metadata = queryRuntimeRepository.findMetadata(record.executionId)
@@ -159,10 +173,12 @@ class QueryRuntimeRepositoryTests {
         assertThat(queryRuntimeRepository.fetchRows(record.executionId, 0, 10))
             .containsExactly(listOf("one"), listOf("two"))
 
-        queryRuntimeRepository.finalizeSucceededExecution(
-            update = runtimeUpdate(record, QueryExecutionStatus.SUCCEEDED, rowCount = 3),
-            finalPage = finalPage,
-        )
+        val completion = runtimeUpdate(record, QueryExecutionStatus.SUCCEEDED, rowCount = 3)
+        val persisted = requireNotNull(queryExecutionStore.finish(completion, finalPage))
+        val retry = requireNotNull(queryExecutionStore.finish(completion, finalPage))
+        assertThat(persisted.transitioned).isTrue()
+        assertThat(retry.transitioned).isFalse()
+        assertThat(retry.execution).isEqualTo(persisted.execution)
 
         val metadata = requireNotNull(queryRuntimeRepository.findMetadata(record.executionId))
         assertThat(metadata.status).isEqualTo(QueryExecutionStatus.SUCCEEDED)
@@ -210,7 +226,7 @@ class QueryRuntimeRepositoryTests {
         )
 
         assertThrows<QueryResultIntegrityException> {
-            queryRuntimeRepository.finalizeSucceededExecution(
+            queryExecutionStore.finish(
                 runtimeUpdate(record, QueryExecutionStatus.SUCCEEDED, rowCount = 4),
                 resultPage(1, 2, "three"),
             )
@@ -228,7 +244,7 @@ class QueryRuntimeRepositoryTests {
             canceled.ownerInstanceId,
             resultPage(0, 0, "one", "two"),
         )
-        queryRuntimeRepository.finalizeWithoutResults(runtimeUpdate(canceled, QueryExecutionStatus.CANCELED, rowCount = 0))
+        queryExecutionStore.finish(runtimeUpdate(canceled, QueryExecutionStatus.CANCELED, rowCount = 0))
         assertThat(queryRuntimeRepository.countResultPages(canceled.executionId)).isZero()
         assertThrows<QueryRuntimeWriteRejectedException> {
             queryRuntimeRepository.appendResultPage(
@@ -247,7 +263,7 @@ class QueryRuntimeRepositoryTests {
             stale.ownerInstanceId,
             resultPage(0, 0, "one"),
         )
-        assertThat(queryRuntimeRepository.markStaleActiveExecutions(Instant.now().minusSeconds(60), "stale")).isEqualTo(1)
+        assertThat(queryExecutionStore.recoverStaleExecutions(Instant.now().minusSeconds(60))).isEqualTo(1)
         assertThat(queryRuntimeRepository.countResultPages(stale.executionId)).isZero()
         assertThat(queryRuntimeRepository.findMetadata(stale.executionId)?.status).isEqualTo(QueryExecutionStatus.CANCELED)
     }
@@ -265,17 +281,13 @@ class QueryRuntimeRepositoryTests {
         queryRuntimeRepository.save(newer)
 
         assertThat(
-            queryRuntimeRepository.markStaleActiveExecutions(
-                cutoff = now.minusSeconds(60),
-                message = "stale",
-                maxRows = 1,
-            ),
+            queryExecutionStore.recoverStaleExecutions(cutoff = now.minusSeconds(60), maxRows = 1),
         ).isEqualTo(1)
         assertThat(queryRuntimeRepository.findMetadata(oldest.executionId)?.status)
             .isEqualTo(QueryExecutionStatus.CANCELED)
         assertThat(queryRuntimeRepository.findMetadata(newer.executionId)?.status)
             .isEqualTo(QueryExecutionStatus.RUNNING)
-        assertThat(queryRuntimeRepository.markStaleActiveExecutions(now.minusSeconds(60), "stale")).isEqualTo(1)
+        assertThat(queryExecutionStore.recoverStaleExecutions(now.minusSeconds(60))).isEqualTo(1)
     }
 
     @Test
@@ -437,30 +449,18 @@ class QueryRuntimeRepositoryTests {
     fun `durable result access wins against idle expiration and later expires cleanly`() {
         val record = runtimeRecord("result-access-exec").copy(rows = emptyList(), columns = emptyList())
         queryRuntimeRepository.save(record)
-        queryRuntimeRepository.finalizeSucceededExecution(
+        queryExecutionStore.finish(
             runtimeUpdate(record, QueryExecutionStatus.SUCCEEDED, rowCount = 1),
             resultPage(0, 0, "one"),
         )
         queryRuntimeRepository.updateLastAccessed(record.executionId, Instant.now().minusSeconds(600))
 
         assertThat(queryRuntimeRepository.beginResultAccess(record.executionId)).isTrue()
-        assertThat(
-            queryRuntimeRepository.expireResultsIfIdle(
-                record.executionId,
-                Instant.now().minusSeconds(60),
-                "expired",
-            ),
-        ).isFalse()
+        assertThat(queryRuntimeRepository.expireIdleResults(Instant.now().minusSeconds(60))).isZero()
         assertThat(queryRuntimeRepository.fetchRows(record.executionId, 0, 10)).containsExactly(listOf("one"))
 
         queryRuntimeRepository.updateLastAccessed(record.executionId, Instant.now().minusSeconds(600))
-        assertThat(
-            queryRuntimeRepository.expireResultsIfIdle(
-                record.executionId,
-                Instant.now().minusSeconds(60),
-                "expired",
-            ),
-        ).isTrue()
+        assertThat(queryRuntimeRepository.expireIdleResults(Instant.now().minusSeconds(60))).isEqualTo(1)
         assertThat(queryRuntimeRepository.countResultPages(record.executionId)).isZero()
         assertThat(queryRuntimeRepository.beginResultAccess(record.executionId)).isFalse()
     }
@@ -545,8 +545,12 @@ class QueryRuntimeRepositoryTests {
             )
 
         assertThat(decision).isEqualTo(QueryAdmissionDecision.Admitted)
-        assertThat(queryRuntimeRepository.findMetadata(stale.executionId)?.status)
-            .isEqualTo(QueryExecutionStatus.CANCELED)
+        val runtime = requireNotNull(queryRuntimeRepository.findMetadata(stale.executionId))
+        val history = requireNotNull(queryHistoryRepository.findByExecutionId(stale.executionId))
+        assertThat(runtime.status).isEqualTo(QueryExecutionStatus.CANCELED)
+        assertThat(history.status).isEqualTo(runtime.status)
+        assertThat(history.completedAt).isEqualTo(runtime.completedAt)
+        assertThat(history.message).isEqualTo(runtime.message)
     }
 
     @Test
@@ -573,10 +577,10 @@ class QueryRuntimeRepositoryTests {
         queryRuntimeRepository.save(record)
         val update = runtimeUpdate(record, QueryExecutionStatus.CANCELED, 0)
         assertThrows<QueryRuntimeWriteRejectedException> {
-            queryRuntimeRepository.finalizeWithoutResults(update.copy(ownerInstanceId = "other-instance"))
+            queryExecutionStore.finish(update.copy(ownerInstanceId = "other-instance"))
         }
-        queryRuntimeRepository.finalizeWithoutResults(update)
-        queryRuntimeRepository.finalizeWithoutResults(update)
+        queryExecutionStore.finish(update)
+        queryExecutionStore.finish(update)
         assertThat(queryRuntimeRepository.find(record.executionId)?.status).isEqualTo(QueryExecutionStatus.CANCELED)
     }
 
@@ -584,11 +588,15 @@ class QueryRuntimeRepositoryTests {
     fun `backend loss fences late result writes and frees active execution`() {
         val record = runtimeRecord("lost-backend").copy(heartbeatAt = Instant.now().minusSeconds(600))
         queryRuntimeRepository.save(record)
-        assertThat(queryRuntimeRepository.markStaleActiveExecutions(Instant.now().minusSeconds(60), "Backend lost")).isEqualTo(1)
+        assertThat(queryExecutionStore.recoverStaleExecutions(Instant.now().minusSeconds(60))).isEqualTo(1)
         assertThrows<QueryRuntimeWriteRejectedException> {
             queryRuntimeRepository.appendResultPage(record.executionId, record.ownerInstanceId, resultPage(1, 1, "late"))
         }
-        assertThat(queryRuntimeRepository.find(record.executionId)?.status).isEqualTo(QueryExecutionStatus.CANCELED)
+        val lateCompletion =
+            requireNotNull(queryExecutionStore.finish(runtimeUpdate(record, QueryExecutionStatus.SUCCEEDED, rowCount = 1)))
+        assertThat(lateCompletion.transitioned).isFalse()
+        assertThat(lateCompletion.execution.status).isEqualTo(QueryExecutionStatus.CANCELED)
+        assertThat(queryHistoryRepository.findByExecutionId(record.executionId)?.status).isEqualTo(QueryExecutionStatus.CANCELED)
     }
 
     @Test
@@ -602,7 +610,8 @@ class QueryRuntimeRepositoryTests {
         val rows = queryRuntimeRepository.rowIterable(record.executionId).iterator()
         assertThat(rows.next()).containsExactly("1")
         assertThat(rows.next()).containsExactly("2")
-        queryRuntimeRepository.expireResults(record.executionId, "Expired")
+        queryRuntimeRepository.updateLastAccessed(record.executionId, Instant.now().minusSeconds(600))
+        assertThat(queryRuntimeRepository.expireIdleResults(Instant.now().minusSeconds(60))).isEqualTo(1)
         assertThrows<QueryResultsExpiredException> { rows.hasNext() }
     }
 

@@ -161,7 +161,8 @@ class QueryRuntimeRepository(
             mapOf("executionId" to executionId, "ownerInstanceId" to ownerInstanceId),
         ) == 1
 
-    fun updateExecution(update: QueryRuntimeExecutionUpdate) = queryResultPersistenceRepository.updateExecution(update)
+    @Transactional(propagation = Propagation.MANDATORY)
+    internal fun startExecution(update: QueryRuntimeExecutionUpdate) = queryResultPersistenceRepository.startExecution(update)
 
     @Transactional
     fun appendResultPage(
@@ -170,15 +171,11 @@ class QueryRuntimeRepository(
         page: QueryResultPageSnapshot,
     ) = queryResultPersistenceRepository.appendResultPage(executionId, ownerInstanceId, page)
 
-    @Transactional
-    fun finalizeSucceededExecution(
+    @Transactional(propagation = Propagation.MANDATORY)
+    internal fun finishLockedExecution(
         update: QueryRuntimeExecutionUpdate,
         finalPage: QueryResultPageSnapshot?,
-    ) = queryResultPersistenceRepository.finalizeSucceededExecution(update, finalPage)
-
-    @Transactional
-    fun finalizeWithoutResults(update: QueryRuntimeExecutionUpdate): Boolean =
-        queryResultPersistenceRepository.finalizeWithoutResults(update)
+    ) = queryResultPersistenceRepository.finishLockedExecution(update, finalPage)
 
     fun find(executionId: String): PersistedQueryRuntimeRecord? =
         try {
@@ -191,10 +188,18 @@ class QueryRuntimeRepository(
             null
         }
 
-    fun findMetadata(executionId: String): PersistedQueryRuntimeMetadataRecord? =
+    fun findMetadata(executionId: String): PersistedQueryRuntimeMetadataRecord? = findMetadata(executionId, lock = false)
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    internal fun lockMetadata(executionId: String): PersistedQueryRuntimeMetadataRecord? = findMetadata(executionId, lock = true)
+
+    private fun findMetadata(
+        executionId: String,
+        lock: Boolean,
+    ): PersistedQueryRuntimeMetadataRecord? =
         try {
             namedParameterJdbcTemplate.queryForObject(
-                selectMetadataSql("WHERE execution_id = :executionId"),
+                selectMetadataSql("WHERE execution_id = :executionId") + if (lock) " FOR UPDATE" else "",
                 mapOf("executionId" to executionId),
                 metadataRowMapper,
             )
@@ -565,35 +570,7 @@ class QueryRuntimeRepository(
             Boolean::class.java,
         ) ?: false
 
-    @Transactional
-    fun expireResults(
-        executionId: String,
-        message: String,
-    ): Int {
-        namedParameterJdbcTemplate.update(
-            "DELETE FROM query_runtime_result_pages WHERE execution_id = :executionId",
-            mapOf("executionId" to executionId),
-        )
-        return namedParameterJdbcTemplate.update(
-            """
-            UPDATE query_runtime_executions
-            SET rows_json = '[]',
-                columns_json = '[]',
-                row_count = 0,
-                column_count = 0,
-                results_expired = TRUE,
-                message = :message
-            WHERE execution_id = :executionId
-            """.trimIndent(),
-            mapOf("executionId" to executionId, "message" to message),
-        )
-    }
-
-    fun expireResultsIfIdle(
-        executionId: String,
-        cutoff: Instant,
-        message: String,
-    ): Boolean = queryResultPersistenceRepository.expireResultsIfIdle(executionId, cutoff, message)
+    fun expireIdleResults(cutoff: Instant): Int = queryResultPersistenceRepository.expireIdleResults(cutoff)
 
     fun pruneOlderThan(cutoff: Instant): Int =
         namedParameterJdbcTemplate.update(
@@ -618,11 +595,22 @@ class QueryRuntimeRepository(
             mapOf("cutoff" to cutoff.toTimestamp()),
         )
 
-    fun markStaleActiveExecutions(
+    @Transactional(propagation = Propagation.MANDATORY)
+    internal fun lockStaleActiveExecutions(
         cutoff: Instant,
-        message: String,
-        maxRows: Int? = null,
-    ): Int = queryResultPersistenceRepository.markStaleActiveExecutions(cutoff, message, maxRows)
+        maxRows: Int,
+    ): List<PersistedQueryRuntimeMetadataRecord> =
+        namedParameterJdbcTemplate.query(
+            selectMetadataSql(
+                """
+                WHERE status IN ('QUEUED', 'RUNNING')
+                  AND heartbeat_at < :cutoff
+                """.trimIndent(),
+                orderBy = "heartbeat_at ASC, execution_id ASC",
+            ) + " LIMIT :maxRows FOR UPDATE SKIP LOCKED",
+            mapOf("cutoff" to cutoff.toTimestamp(), "maxRows" to maxRows),
+            metadataRowMapper,
+        )
 
     fun clear() {
         namedParameterJdbcTemplate.update("DELETE FROM query_runtime_result_pages", emptyMap<String, Any>())
@@ -822,7 +810,10 @@ class QueryRuntimeRepository(
         ORDER BY submitted_at ASC, execution_id ASC
         """.trimIndent()
 
-    private fun selectMetadataSql(whereClause: String): String =
+    private fun selectMetadataSql(
+        whereClause: String,
+        orderBy: String = "submitted_at ASC, execution_id ASC",
+    ): String =
         """
         SELECT execution_id, actor, ip_address, datasource_id, credential_profile, default_schema, justification, query_hash, sql_text,
                sql_text_redacted, status, message, error_summary, row_count, column_count, row_limit_reached,
@@ -832,7 +823,7 @@ class QueryRuntimeRepository(
                owner_instance_id, heartbeat_at, write_started
         FROM query_runtime_executions
         $whereClause
-        ORDER BY submitted_at ASC, execution_id ASC
+        ORDER BY $orderBy
         """.trimIndent()
 
     private fun findExistingState(executionId: String): ExistingQueryRuntimeState? =

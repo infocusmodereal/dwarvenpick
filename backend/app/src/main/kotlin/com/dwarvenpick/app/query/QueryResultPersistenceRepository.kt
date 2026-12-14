@@ -1,10 +1,10 @@
 package com.dwarvenpick.app.query
 
 import com.fasterxml.jackson.databind.ObjectMapper
-import org.springframework.dao.EmptyResultDataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import org.springframework.stereotype.Repository
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.sql.Timestamp
 import java.time.Instant
@@ -53,9 +53,13 @@ class QueryResultPersistenceRepository(
 ) {
     private val jdbc = NamedParameterJdbcTemplate(jdbcTemplate)
 
-    @Transactional
-    fun updateExecution(update: QueryRuntimeExecutionUpdate) {
-        lockWritableExecution(update.executionId, update.ownerInstanceId)
+    @Transactional(propagation = Propagation.MANDATORY)
+    internal fun startExecution(update: QueryRuntimeExecutionUpdate) {
+        require(update.status == QueryExecutionStatus.RUNNING)
+        val current = lockExecution(update.executionId)
+        if (current.status != QueryExecutionStatus.QUEUED || current.cancelRequested || current.ownerInstanceId != update.ownerInstanceId) {
+            throw QueryRuntimeWriteRejectedException("Execution '${update.executionId}' is no longer queued on this backend.")
+        }
         updateExecutionMetadata(update)
     }
 
@@ -70,13 +74,24 @@ class QueryResultPersistenceRepository(
         insertResultPage(executionId, page)
     }
 
-    @Transactional
-    fun finalizeSucceededExecution(
+    @Transactional(propagation = Propagation.MANDATORY)
+    internal fun finishLockedExecution(
         update: QueryRuntimeExecutionUpdate,
         finalPage: QueryResultPageSnapshot?,
     ) {
-        require(update.status == QueryExecutionStatus.SUCCEEDED) { "Success finalization requires SUCCEEDED status." }
-        lockRunningExecution(update.executionId, update.ownerInstanceId)
+        require(update.status.isTerminal)
+        if (update.status != QueryExecutionStatus.SUCCEEDED) {
+            deleteResultPages(listOf(update.executionId))
+            updateExecutionMetadata(
+                update.copy(
+                    rowCount = 0,
+                    columnCount = 0,
+                    columns = emptyList(),
+                    cancelRequested = update.status == QueryExecutionStatus.CANCELED,
+                ),
+            )
+            return
+        }
         if (finalPage != null) {
             validateNextPage(update.executionId, finalPage)
             insertResultPage(update.executionId, finalPage)
@@ -90,47 +105,7 @@ class QueryResultPersistenceRepository(
         updateExecutionMetadata(update)
     }
 
-    @Transactional
-    fun finalizeWithoutResults(update: QueryRuntimeExecutionUpdate): Boolean {
-        val current = lockExecution(update.executionId)
-        if (current.ownerInstanceId != update.ownerInstanceId) {
-            throw QueryRuntimeWriteRejectedException("Execution is owned by another backend.")
-        }
-        if (current.status in terminalStatuses && current.status == update.status) {
-            deleteResultPages(update.executionId)
-            return false
-        }
-        if (current.status !in activeStatuses || current.ownerInstanceId != update.ownerInstanceId) {
-            throw QueryRuntimeWriteRejectedException("Execution '${update.executionId}' is no longer writable by this backend.")
-        }
-        deleteResultPages(update.executionId)
-        updateExecutionMetadata(update.copy(rowCount = 0, columnCount = 0, columns = emptyList()))
-        return true
-    }
-
-    @Transactional
-    fun beginResultAccess(executionId: String): Boolean {
-        val accessedAt = Instant.now()
-        val current =
-            try {
-                lockExecution(executionId)
-            } catch (_: EmptyResultDataAccessException) {
-                return false
-            }
-        if (current.status != QueryExecutionStatus.SUCCEEDED || current.cancelRequested) {
-            return false
-        }
-        return jdbc.update(
-            """
-            UPDATE query_runtime_executions
-            SET last_accessed_at = :accessedAt
-            WHERE execution_id = :executionId
-              AND status = 'SUCCEEDED'
-              AND results_expired = FALSE
-            """.trimIndent(),
-            mapOf("executionId" to executionId, "accessedAt" to accessedAt.toTimestamp()),
-        ) == 1
-    }
+    fun beginResultAccess(executionId: String): Boolean = touchResultAccess(executionId, Instant.now())
 
     fun touchResultAccess(
         executionId: String,
@@ -139,29 +114,33 @@ class QueryResultPersistenceRepository(
         jdbc.update(
             """
             UPDATE query_runtime_executions
-            SET last_accessed_at = :accessedAt
+            SET last_accessed_at = GREATEST(last_accessed_at, :accessedAt)
             WHERE execution_id = :executionId
               AND status = 'SUCCEEDED'
               AND results_expired = FALSE
+              AND cancel_requested = FALSE
             """.trimIndent(),
             mapOf("executionId" to executionId, "accessedAt" to accessedAt.toTimestamp()),
         ) == 1
 
     @Transactional
-    fun expireResultsIfIdle(
-        executionId: String,
-        cutoff: Instant,
-        message: String,
-    ): Boolean {
-        val current =
-            try {
-                lockExecution(executionId)
-            } catch (_: EmptyResultDataAccessException) {
-                return false
-            }
-        if (current.status != QueryExecutionStatus.SUCCEEDED) {
-            return false
-        }
+    fun expireIdleResults(cutoff: Instant): Int {
+        val executionIds =
+            jdbc.queryForList(
+                """
+                SELECT execution_id
+                FROM query_runtime_executions
+                WHERE status = 'SUCCEEDED'
+                  AND results_expired = FALSE
+                  AND last_accessed_at < :cutoff
+                ORDER BY last_accessed_at ASC, execution_id ASC
+                LIMIT :batchSize
+                FOR UPDATE SKIP LOCKED
+                """.trimIndent(),
+                mapOf("cutoff" to cutoff.toTimestamp(), "batchSize" to EXPIRATION_BATCH_SIZE),
+                String::class.java,
+            )
+        if (executionIds.isEmpty()) return 0
         val expired =
             jdbc.update(
                 """
@@ -172,84 +151,12 @@ class QueryResultPersistenceRepository(
                     column_count = 0,
                     results_expired = TRUE,
                     message = :message
-                WHERE execution_id = :executionId
-                  AND results_expired = FALSE
-                  AND last_accessed_at < :cutoff
+                WHERE execution_id IN (:executionIds)
                 """.trimIndent(),
-                mapOf(
-                    "executionId" to executionId,
-                    "cutoff" to cutoff.toTimestamp(),
-                    "message" to message,
-                ),
-            ) == 1
-        if (expired) {
-            deleteResultPages(executionId)
-        }
+                mapOf("executionIds" to executionIds, "message" to "Result session expired. Re-run the query."),
+            )
+        deleteResultPages(executionIds)
         return expired
-    }
-
-    @Transactional
-    fun markStaleActiveExecutions(
-        cutoff: Instant,
-        message: String,
-        maxRows: Int? = null,
-    ): Int {
-        val boundedMaxRows = maxRows?.coerceAtLeast(1)
-        val limitClause = if (boundedMaxRows == null) "" else "LIMIT :maxRows"
-        val parameters =
-            mutableMapOf<String, Any>("cutoff" to cutoff.toTimestamp()).apply {
-                if (boundedMaxRows != null) {
-                    put("maxRows", boundedMaxRows)
-                }
-            }
-        val executionIds =
-            jdbc.queryForList(
-                """
-                SELECT execution_id
-                FROM query_runtime_executions
-                WHERE status IN ('QUEUED', 'RUNNING')
-                  AND heartbeat_at < :cutoff
-                ORDER BY heartbeat_at ASC
-                $limitClause
-                FOR UPDATE SKIP LOCKED
-                """.trimIndent(),
-                parameters,
-                String::class.java,
-            )
-        executionIds.forEach { executionId ->
-            jdbc.update(
-                """
-                UPDATE query_runtime_executions
-                SET status = 'CANCELED',
-                    completed_at = :completedAt,
-                    cancel_requested = TRUE,
-                    message = CASE WHEN write_started THEN :writeMessage ELSE :message END,
-                    rows_json = '[]',
-                    columns_json = '[]',
-                    row_count = 0,
-                    column_count = 0
-                WHERE execution_id = :executionId
-                """.trimIndent(),
-                mapOf(
-                    "executionId" to executionId,
-                    "completedAt" to Instant.now().toTimestamp(),
-                    "message" to message,
-                    "writeMessage" to UNCERTAIN_WRITE_OUTCOME_MESSAGE,
-                ),
-            )
-            deleteResultPages(executionId)
-        }
-        return executionIds.size
-    }
-
-    private fun lockWritableExecution(
-        executionId: String,
-        ownerInstanceId: String,
-    ) {
-        val current = lockExecution(executionId)
-        if (current.status !in activeStatuses || current.cancelRequested || current.ownerInstanceId != ownerInstanceId) {
-            throw QueryRuntimeWriteRejectedException("Execution '$executionId' is no longer writable by this backend.")
-        }
     }
 
     private fun lockRunningExecution(
@@ -345,10 +252,10 @@ class QueryResultPersistenceRepository(
             Int::class.java,
         ) ?: 0
 
-    private fun deleteResultPages(executionId: String) {
+    private fun deleteResultPages(executionIds: List<String>) {
         jdbc.update(
-            "DELETE FROM query_runtime_result_pages WHERE execution_id = :executionId",
-            mapOf("executionId" to executionId),
+            "DELETE FROM query_runtime_result_pages WHERE execution_id IN (:executionIds)",
+            mapOf("executionIds" to executionIds),
         )
     }
 
@@ -369,10 +276,11 @@ class QueryResultPersistenceRepository(
                     started_at = :startedAt,
                     completed_at = :completedAt,
                     last_accessed_at = :lastAccessedAt,
-                    cancel_requested = cancel_requested OR :cancelRequested,
+                    cancel_requested = CASE WHEN :status = 'SUCCEEDED' THEN FALSE ELSE cancel_requested OR :cancelRequested END,
                     heartbeat_at = :heartbeatAt
                 WHERE execution_id = :executionId
                   AND owner_instance_id = :ownerInstanceId
+                  AND status IN ('QUEUED', 'RUNNING')
                 """.trimIndent(),
                 mapOf(
                     "executionId" to update.executionId,
@@ -400,8 +308,6 @@ class QueryResultPersistenceRepository(
     private fun Instant.toTimestamp(): Timestamp = Timestamp.from(this)
 
     private companion object {
-        val activeStatuses = setOf(QueryExecutionStatus.QUEUED, QueryExecutionStatus.RUNNING)
-        val terminalStatuses =
-            setOf(QueryExecutionStatus.SUCCEEDED, QueryExecutionStatus.FAILED, QueryExecutionStatus.CANCELED)
+        const val EXPIRATION_BATCH_SIZE = 500
     }
 }
