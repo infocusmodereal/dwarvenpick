@@ -4,7 +4,6 @@ import { useDeploymentBranding } from '../components/useDeploymentBranding';
 import DeploymentBanner from '../components/DeploymentBanner';
 import ConnectionsCatalog from '../workbench/sections/ConnectionsCatalog';
 import { AccessCatalog, GroupsCatalog, UsersCatalog } from '../workbench/sections/AdminCatalogs';
-import { runResourceSaveOnce } from '../workbench/resourceSaveGuard';
 import SqlActionControl from '../workbench/components/SqlActionControl';
 import type { BeforeMount, OnMount } from '@monaco-editor/react';
 import {
@@ -138,6 +137,7 @@ import QueryResultsSection from '../workbench/sections/QueryResultsSection';
 import RunQueryButton from '../workbench/components/RunQueryButton';
 import { queryCapabilities } from '../workbench/queryCapabilities';
 import { canExportLoadedResults } from '../workbench/queryResults';
+import { ScriptSaveRejected, useResourceTabAutosave } from '../workbench/useResourceTabAutosave';
 import ResourceManagerSection from '../workbench/sections/ResourceManagerSection';
 import SystemHealthSection from '../workbench/sections/SystemHealthSection';
 import { chevronDownIcon, chevronRightIcon, resolveDatasourceIcon } from '../workbench/icons';
@@ -585,8 +585,9 @@ export default function WorkspacePage() {
     } = useControlPlaneState();
 
     const readFriendlyError = useCallback(
-        async (response: Response): Promise<string> => {
+        async (response: Response, keepDraft = false): Promise<string> => {
             if (response.status === 401) {
+                if (keepDraft) return 'Session expired. Copy your draft before signing in again.';
                 navigate('/login', { replace: true });
                 return 'Session expired. Please sign in again.';
             }
@@ -635,9 +636,7 @@ export default function WorkspacePage() {
     const [resourceVersions, setResourceVersions] = useState<ResourceVersionResponse[]>([]);
     const [loadingResourceVersions, setLoadingResourceVersions] = useState(false);
     const [restoringResourceVersionId, setRestoringResourceVersionId] = useState('');
-    const resourceAutosaveTimerRef = useRef<Record<string, number>>({});
     const resourceAutosaveSnapshotRef = useRef<Record<string, string>>({});
-    const resourceSaveInFlightRef = useRef(new Set<string>());
     const [activeSection, setActiveSection] = useState<WorkspaceSection>('workbench');
     useEffect(() => {
         setSqlFormatting(null);
@@ -1465,34 +1464,6 @@ export default function WorkspacePage() {
         return () => window.clearTimeout(timeout);
     }, [activeSection, editorRenderKey, loadingWorkspace, monacoReady, SqlEditor]);
 
-    useEffect(() => {
-        const activeTabIds = new Set(workspaceTabs.map((tab) => tab.id));
-        Object.entries(resourceAutosaveTimerRef.current).forEach(([tabId, timer]) => {
-            if (activeTabIds.has(tabId)) {
-                return;
-            }
-
-            window.clearTimeout(timer);
-            delete resourceAutosaveTimerRef.current[tabId];
-        });
-        Object.keys(resourceAutosaveSnapshotRef.current).forEach((tabId) => {
-            if (!activeTabIds.has(tabId)) {
-                delete resourceAutosaveSnapshotRef.current[tabId];
-            }
-        });
-    }, [workspaceTabs]);
-
-    useEffect(
-        () => () => {
-            Object.values(resourceAutosaveTimerRef.current).forEach((timer) => {
-                window.clearTimeout(timer);
-            });
-            resourceAutosaveTimerRef.current = {};
-            resourceAutosaveSnapshotRef.current = {};
-        },
-        []
-    );
-
     const selectedDatasource = useMemo(
         () =>
             visibleDatasources.find((datasource) => datasource.id === activeTab?.datasourceId) ??
@@ -1869,13 +1840,6 @@ export default function WorkspacePage() {
                 currentTabs.map((tab) => {
                     if (tab.resourceId !== resourceId) {
                         return tab;
-                    }
-
-                    delete resourceAutosaveSnapshotRef.current[tab.id];
-                    const timer = resourceAutosaveTimerRef.current[tab.id];
-                    if (timer) {
-                        window.clearTimeout(timer);
-                        delete resourceAutosaveTimerRef.current[tab.id];
                     }
 
                     return unlinkWorkspaceTabResource(tab);
@@ -2478,11 +2442,14 @@ export default function WorkspacePage() {
                 signal
             });
             if (!response.ok) {
-                throw new Error(await readFriendlyError(response));
+                const keepDraft = workspaceTabsRef.current.some(
+                    (tab) => tab.resourceId === resourceId
+                );
+                throw new Error(await readFriendlyError(response, keepDraft));
             }
             return (await response.json()) as ResourceScriptResponse;
         },
-        [readFriendlyError]
+        [readFriendlyError, workspaceTabsRef]
     );
 
     const loadResourceVersions = useCallback(
@@ -3118,52 +3085,126 @@ export default function WorkspacePage() {
     const activeExecution = activeTab ? activeQueryExecution(activeTab) : undefined;
     const canCancelActiveRun = Boolean(activeExecution?.executionId);
 
-    const handleCloseTab = useCallback(
-        (tabId: string) => {
-            const closingTab = workspaceTabs.find((tab) => tab.id === tabId);
-            if (!closingTab) {
-                return;
+    const saveResourceTab = useCallback(
+        async (tab: WorkspaceTab, signal: AbortSignal): Promise<ResourceScriptResponse> => {
+            const resourceTitle = tab.resourceTitle?.trim() || tab.title.trim();
+            const titleError = validateResourceTitle(resourceTitle);
+            if (titleError) throw new ScriptSaveRejected(titleError);
+            if (tab.resourceRevision === undefined) {
+                throw new ScriptSaveRejected(
+                    'The saved revision is unknown. Copy your draft before closing.'
+                );
             }
 
-            const closingExecution = activeQueryExecution(closingTab);
-            if (
-                closingExecution &&
-                (!closingExecution.executionId || closingExecution.trackingIssue) &&
-                !window.confirm(
-                    'Close this tab with an unconfirmed execution? Check Query History and verify any writes before starting a new execution.'
-                )
-            ) {
-                return;
-            }
-            closeRun(tabId);
-            const resourceAutosaveTimer = resourceAutosaveTimerRef.current[tabId];
-            if (resourceAutosaveTimer) {
-                window.clearTimeout(resourceAutosaveTimer);
-                delete resourceAutosaveTimerRef.current[tabId];
-            }
-            delete resourceAutosaveSnapshotRef.current[tabId];
-            setWorkspaceTabs((currentTabs) => {
-                if (currentTabs.length <= 1) {
-                    const replacementTab = buildWorkspaceTab(
-                        visibleDatasources[0]?.id ?? '',
-                        'Query 1',
-                        'SELECT 1;'
-                    );
-                    setActiveTabId(replacementTab.id);
-                    return [replacementTab];
-                }
-
-                const closeIndex = currentTabs.findIndex((tab) => tab.id === tabId);
-                const remainingTabs = currentTabs.filter((tab) => tab.id !== tabId);
-                if (activeTabId === tabId) {
-                    const nextTab = remainingTabs[Math.max(0, closeIndex - 1)] ?? remainingTabs[0];
-                    setActiveTabId(nextTab.id);
-                }
-
-                return remainingTabs;
+            const csrfToken = await fetchCsrfToken(signal);
+            const response = await fetch(`/api/resources/${tab.resourceId}/content`, {
+                method: 'PATCH',
+                credentials: 'include',
+                signal,
+                headers: {
+                    'Content-Type': 'application/json',
+                    [csrfToken.headerName]: csrfToken.token
+                },
+                body: JSON.stringify({
+                    expectedRevision: tab.resourceRevision,
+                    title: resourceTitle,
+                    sql: tab.queryText,
+                    datasourceId: tab.datasourceId.trim() || undefined
+                })
             });
+
+            if (!response.ok) {
+                const message = await readFriendlyError(response, true);
+                if ([400, 401, 403, 404, 409, 428].includes(response.status)) {
+                    throw new ScriptSaveRejected(message, response.status);
+                }
+                throw new Error(message);
+            }
+
+            return (await response.json()) as ResourceScriptResponse;
         },
-        [activeTabId, closeRun, setActiveTabId, setWorkspaceTabs, visibleDatasources, workspaceTabs]
+        [fetchCsrfToken, readFriendlyError]
+    );
+
+    const { flushResourceTab, getResourceTabSaveStatus } = useResourceTabAutosave({
+        tabs: workspaceTabs,
+        tabsRef: workspaceTabsRef,
+        snapshots: resourceAutosaveSnapshotRef,
+        snapshotFor: buildResourceTabSnapshot,
+        loadResource: loadResourceDetail,
+        saveResource: saveResourceTab,
+        updateTab: updateWorkspaceTab,
+        onSaved: replaceVisibleResource
+    });
+    const activeScriptSaveStatus = activeTab?.resourceId
+        ? getResourceTabSaveStatus(activeTab)
+        : undefined;
+
+    const closingTabs = useRef(new Set<string>());
+    const handleCloseTab = useCallback(
+        async (tabId: string, discardDraft = false) => {
+            const tab = workspaceTabsRef.current.find((candidate) => candidate.id === tabId);
+            if (!tab || closingTabs.current.has(tabId)) return;
+            closingTabs.current.add(tabId);
+
+            try {
+                if (discardDraft) {
+                    if (
+                        !window.confirm('Discard your unsaved script changes and close this tab?')
+                    ) {
+                        return;
+                    }
+                } else if (tab.resourceId && !(await flushResourceTab(tabId))) {
+                    setActiveTabId(tabId);
+                    return;
+                }
+
+                const closingTab = workspaceTabsRef.current.find(
+                    (candidate) => candidate.id === tabId
+                );
+                if (!closingTab) return;
+                const execution = activeQueryExecution(closingTab);
+                if (
+                    execution &&
+                    (!execution.executionId || execution.trackingIssue) &&
+                    !window.confirm(
+                        'Close this tab with an unconfirmed execution? Check Query History and verify any writes before starting a new execution.'
+                    )
+                ) {
+                    return;
+                }
+
+                closeRun(tabId);
+                setWorkspaceTabs((currentTabs) => {
+                    const closeIndex = currentTabs.findIndex((candidate) => candidate.id === tabId);
+                    if (closeIndex < 0) return currentTabs;
+                    if (currentTabs.length === 1) {
+                        const replacementTab = buildWorkspaceTab(
+                            visibleDatasources[0]?.id ?? '',
+                            'Query 1',
+                            'SELECT 1;'
+                        );
+                        setActiveTabId(replacementTab.id);
+                        return [replacementTab];
+                    }
+
+                    const remainingTabs = currentTabs.filter((candidate) => candidate.id !== tabId);
+                    const nextTab = remainingTabs[Math.max(0, closeIndex - 1)];
+                    setActiveTabId((currentId) => (currentId === tabId ? nextTab.id : currentId));
+                    return remainingTabs;
+                });
+            } finally {
+                closingTabs.current.delete(tabId);
+            }
+        },
+        [
+            closeRun,
+            flushResourceTab,
+            setActiveTabId,
+            setWorkspaceTabs,
+            visibleDatasources,
+            workspaceTabsRef
+        ]
     );
 
     const clearValidationMarkers = useCallback(() => {
@@ -3583,79 +3624,6 @@ export default function WorkspacePage() {
         readFriendlyError,
         resolveRunnableSql
     ]);
-
-    const persistResourceTabContent = useCallback(
-        async (
-            tabId: string,
-            options?: {
-                announce?: boolean;
-                snapshotOverride?: string;
-            }
-        ) =>
-            runResourceSaveOnce(resourceSaveInFlightRef.current, tabId, async () => {
-                const tab = workspaceTabsRef.current.find((candidate) => candidate.id === tabId);
-                if (!tab?.resourceId) {
-                    return false;
-                }
-
-                const snapshot = options?.snapshotOverride ?? buildResourceTabSnapshot(tab);
-                const resourceTitle = tab.resourceTitle?.trim() || tab.title.trim();
-                const titleValidationMessage = validateResourceTitle(resourceTitle);
-                if (titleValidationMessage) {
-                    if (options?.announce) {
-                        setResourceError(titleValidationMessage);
-                    }
-                    resourceAutosaveSnapshotRef.current[tabId] = snapshot;
-                    return false;
-                }
-
-                try {
-                    const csrfToken = await fetchCsrfToken();
-                    const response = await fetch(`/api/resources/${tab.resourceId}/content`, {
-                        method: 'PATCH',
-                        credentials: 'include',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            [csrfToken.headerName]: csrfToken.token
-                        },
-                        body: JSON.stringify({
-                            expectedRevision: tab.resourceRevision,
-                            title: resourceTitle,
-                            sql: tab.queryText,
-                            datasourceId: tab.datasourceId.trim() || undefined
-                        })
-                    });
-
-                    if (!response.ok) {
-                        throw new Error(await readFriendlyError(response));
-                    }
-
-                    const resource = (await response.json()) as ResourceScriptResponse;
-                    resourceAutosaveSnapshotRef.current[tabId] = snapshot;
-                    replaceVisibleResource(resource);
-                    syncResourceToTabs(resource, { targetTabId: tabId });
-                    if (options?.announce) {
-                        showWorkbenchNotice('Script saved.');
-                    }
-                    return true;
-                } catch (error) {
-                    const message =
-                        error instanceof Error ? error.message : 'Failed to save script content.';
-                    resourceAutosaveSnapshotRef.current[tabId] = snapshot;
-                    setResourceError(message);
-                    return false;
-                }
-            }),
-        [
-            buildResourceTabSnapshot,
-            fetchCsrfToken,
-            readFriendlyError,
-            replaceVisibleResource,
-            showWorkbenchNotice,
-            syncResourceToTabs,
-            workspaceTabsRef
-        ]
-    );
 
     const handleStartCreateResource = useCallback(
         (folderPath: string) => {
@@ -4212,37 +4180,6 @@ export default function WorkspacePage() {
             syncResourceToTabs
         ]
     );
-
-    useEffect(() => {
-        workspaceTabs.forEach((tab) => {
-            if (!tab.resourceId) {
-                return;
-            }
-
-            const snapshot = buildResourceTabSnapshot(tab);
-            const lastSnapshot = resourceAutosaveSnapshotRef.current[tab.id];
-            if (!lastSnapshot) {
-                resourceAutosaveSnapshotRef.current[tab.id] = snapshot;
-                return;
-            }
-            if (lastSnapshot === snapshot) {
-                return;
-            }
-
-            const pendingTimer = resourceAutosaveTimerRef.current[tab.id];
-            if (pendingTimer) {
-                window.clearTimeout(pendingTimer);
-            }
-
-            resourceAutosaveTimerRef.current[tab.id] = window.setTimeout(() => {
-                delete resourceAutosaveTimerRef.current[tab.id];
-                void persistResourceTabContent(tab.id, {
-                    announce: false,
-                    snapshotOverride: snapshot
-                });
-            }, 1200);
-        });
-    }, [buildResourceTabSnapshot, persistResourceTabContent, workspaceTabs]);
 
     const updateEditorCursorLegend = useCallback(
         (editorInstance: MonacoEditorNamespace.IStandaloneCodeEditor | null) => {
@@ -6860,6 +6797,11 @@ export default function WorkspacePage() {
                                               )
                                             : null}
                                     </div>
+                                    {activeScriptSaveStatus && (
+                                        <span className="script-save-status" role="status">
+                                            {activeScriptSaveStatus.label}
+                                        </span>
+                                    )}
                                     <div className="editor-cursor-legend" aria-live="polite">
                                         <span>
                                             Ln {editorCursorLegend.line} · Col{' '}
@@ -6873,6 +6815,27 @@ export default function WorkspacePage() {
                                         ) : null}
                                     </div>
                                 </div>
+                                {activeTab && activeScriptSaveStatus?.error && (
+                                    <div className="script-save-error">
+                                        <InlineNotice tone="error">
+                                            {activeScriptSaveStatus.error}
+                                        </InlineNotice>
+                                        <button
+                                            type="button"
+                                            className="chip"
+                                            onClick={() => void flushResourceTab(activeTab.id)}
+                                        >
+                                            Retry save
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="chip"
+                                            onClick={() => void handleCloseTab(activeTab.id, true)}
+                                        >
+                                            Discard and close
+                                        </button>
+                                    </div>
+                                )}
                             </div>
 
                             <section className="results" ref={resultsSectionRef}>

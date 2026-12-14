@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { defaultWorkspaceQuery } from './constants';
 import {
     clearWorkspaceDrafts,
@@ -213,8 +213,11 @@ export const useWorkspaceTabs = (visibleDatasources: CatalogDatasourceResponse[]
         [activeTabId, workspaceTabs]
     );
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         workspaceTabsRef.current = workspaceTabs;
+        return () => {
+            workspaceTabsRef.current = [];
+        };
     }, [workspaceTabs]);
 
     const hydrateWorkspaceTabs = useCallback(

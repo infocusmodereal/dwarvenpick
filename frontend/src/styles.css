@@ -3322,6 +3322,23 @@ button:disabled {
     flex: 0 0 auto;
 }
 
+.script-save-status {
+    color: var(--muted);
+    font-size: 0.7rem;
+}
+
+.script-save-error {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.script-save-error .inline-notice {
+    margin: 0;
+}
+
 .editor-shortcuts-wrapper {
     position: relative;
 }
