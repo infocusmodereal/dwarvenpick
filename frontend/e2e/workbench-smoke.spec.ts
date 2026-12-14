@@ -173,9 +173,36 @@ test('governed workbench browser smoke', async ({ page }) => {
             await editorInput.focus();
             await expect(editorInput).toBeFocused();
             await page.keyboard.press('ControlOrMeta+A');
-            await page.keyboard.insertText(config.query);
+            await page.keyboard.insertText(
+                config.mode === 'local'
+                    ? config.query + '\nSELECT 1 AS smoke_second_statement;'
+                    : config.query
+            );
             const queryMarker = config.mode === 'local' ? 'order_item_id' : 'browser_smoke';
             await expect(page.locator('.monaco-editor .view-lines')).toContainText(queryMarker);
+            if (config.mode === 'local') {
+                await page.keyboard.press('Home');
+                await page.keyboard.press('ArrowLeft');
+                await expect(page.locator('.editor-cursor-legend')).toHaveText(
+                    'Ln 1 · Col ' + (config.query.length + 1)
+                );
+                const preview = page.locator('.monaco-editor .sql-run-target');
+                const secondLine = page
+                    .locator('.monaco-editor .view-line')
+                    .filter({ hasText: 'smoke_second_statement' });
+                await expect(preview.first()).toBeVisible();
+                await expect
+                    .poll(async () => {
+                        const previewEnd = await preview
+                            .last()
+                            .evaluate((element) => element.getBoundingClientRect().bottom);
+                        const secondLineStart = await secondLine.evaluate(
+                            (element) => element.getBoundingClientRect().top
+                        );
+                        return previewEnd <= secondLineStart;
+                    })
+                    .toBe(true);
+            }
 
             const runQuery = page.getByRole('button', { name: 'Run', exact: true });
             await expect(runQuery).toBeEnabled();
@@ -263,7 +290,7 @@ test('governed workbench browser smoke', async ({ page }) => {
 
         await check('query history refresh', async () => {
             await page.getByRole('tab', { name: 'Query History', exact: true }).click();
-            const history = page.locator('section.history-panel');
+            const history = page.getByRole('region', { name: 'Query history', exact: true });
             await expect(history).toBeVisible();
             const refresh = history.getByRole('button', { name: 'Refresh history' });
             await expect(refresh).toBeEnabled();

@@ -36,7 +36,7 @@ import {
     selectEffectiveCredentialProfilePolicy
 } from '../workbench/credentialProfilePolicy';
 import { MoonIcon, SunIcon } from '../components/ThemeIcons';
-import { statementAtCursor } from '../sql/statementSplitter';
+import { resolveEditorRunTarget } from '../workbench/sqlEditorRunTarget';
 import { useTheme } from '../theme/ThemeContext';
 import { createPortal } from 'react-dom';
 import type {
@@ -3508,47 +3508,14 @@ export default function WorkspacePage() {
         ]
     );
 
-    const resolveRunnableSqlForTab = useCallback((tab: WorkspaceTab) => {
-        const editor = editorRef.current;
-        const model = editor?.getModel();
-        const selection = editor?.getSelection();
-
-        const fallback = fallbackEditorRef.current;
-        if (fallback) {
-            const selectedSql = fallback.value.slice(
-                fallback.selectionStart,
-                fallback.selectionEnd
-            );
-            if (selectedSql) return { sql: selectedSql, mode: 'selection' as const };
-            const statement = statementAtCursor(fallback.value, fallback.selectionStart);
-            return { sql: statement?.sql ?? '', mode: 'statement' as const };
-        }
-        if (model && selection && !selection.isEmpty()) {
-            return {
-                sql: model.getValueInRange(selection),
-                mode: 'selection' as const
-            };
-        }
-
-        if (model) {
-            const position = editor?.getPosition();
-            if (position) {
-                const cursorOffset = model.getOffsetAt(position);
-                const statement = statementAtCursor(tab.queryText, cursorOffset);
-                if (statement?.sql.trim()) {
-                    return {
-                        sql: statement.sql,
-                        mode: 'statement' as const
-                    };
-                }
-            }
-        }
-
-        return {
-            sql: tab.queryText,
-            mode: 'all' as const
-        };
-    }, []);
+    const resolveRunnableSqlForTab = useCallback(
+        (tab: WorkspaceTab) =>
+            resolveEditorRunTarget(editorRef.current, fallbackEditorRef.current) ?? {
+                sql: tab.queryText,
+                mode: 'all' as const
+            },
+        []
+    );
 
     const handleRunScript = useCallback(() => {
         if (!activeTab) {
@@ -6795,34 +6762,15 @@ export default function WorkspacePage() {
                                         hasSelection={editorCursorLegend.selectedChars > 0}
                                         onRun={handleRunSelection}
                                         onSelection={() => {
-                                            const fallback = fallbackEditorRef.current;
-                                            if (
-                                                activeTab &&
-                                                fallback &&
-                                                fallback.selectionEnd > fallback.selectionStart
-                                            ) {
-                                                void executeSqlForTab(
-                                                    activeTab.id,
-                                                    fallback.value.slice(
-                                                        fallback.selectionStart,
-                                                        fallback.selectionEnd
-                                                    ),
-                                                    'selection'
-                                                );
+                                            if (!activeTab) {
                                                 return;
                                             }
-                                            const model = editorRef.current?.getModel();
-                                            const selection = editorRef.current?.getSelection();
-                                            if (
-                                                activeTab &&
-                                                model &&
-                                                selection &&
-                                                !selection.isEmpty()
-                                            ) {
+                                            const target = resolveRunnableSqlForTab(activeTab);
+                                            if (target.mode === 'selection') {
                                                 void executeSqlForTab(
                                                     activeTab.id,
-                                                    model.getValueInRange(selection),
-                                                    'selection'
+                                                    target.sql,
+                                                    target.mode
                                                 );
                                             }
                                         }}

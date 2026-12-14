@@ -84,12 +84,16 @@ escaping. Spreadsheet applications can change CSV interpretation when re-saving.
 
 Before the first execution, Results shows a single prompt. Result actions appear once an execution has started.
 
-The toolbar below the SQL editor contains **Run**, **Format SQL**, **Validate SQL**, and **Options**. Run executes the selected SQL, or the statement at
-the cursor when there is no selection. Its dropdown also offers selection-only
-execution and Run script. Use Ctrl/Cmd+Enter for the current statement/selection,
-or Shift+Ctrl/Cmd+Enter for the complete script. During execution, Run becomes
-Cancel. Script transaction and stop-on-error settings and Save to Scripts are available in Options; access
-policy row/runtime limits remain enforced by the server.
+The toolbar below the SQL editor contains **Run**, **Format SQL**, **Validate SQL**, and **Options**.
+**Run** and Ctrl/Cmd+Enter execute the selected SQL or the statement highlighted at the cursor.
+The cursor stays with a statement just after its semicolon and through any
+trailing whitespace or line comment on the same line. Leading whitespace on
+the next line targets the next statement when one follows.
+
+The **Run** dropdown also offers selection-only execution and **Run script**. Use
+Shift+Ctrl/Cmd+Enter for the complete script. During execution, **Run** becomes
+**Cancel**. **Options** includes transaction and stop-on-error settings and
+**Save to Scripts**. The server enforces access policy row and runtime limits.
 
 Results, Query Plan, and Stats share a compact execution summary. Query Plan
 shows the engine's textual/tabular plan from its explicit Explain action; opening

@@ -1,33 +1,34 @@
 export type SqlStatementSegment = {
     sql: string;
     start: number;
+    // Exclusive editor offset, including the terminating semicolon when present.
     end: number;
 };
 
 const trimSegment = (
     sql: string,
     start: number,
-    endExclusive: number
+    endExclusive: number,
+    terminated = false
 ): SqlStatementSegment | null => {
     const raw = sql.slice(start, endExclusive);
-    if (!raw.trim()) {
+    const leftTrimmed = raw.trimStart();
+    const statementSql = leftTrimmed.trimEnd();
+    if (!statementSql) {
         return null;
     }
 
-    const leftTrim = raw.match(/^\s*/)?.[0].length ?? 0;
-    const rightTrim = raw.match(/\s*$/)?.[0].length ?? 0;
-    const trimmedStart = start + leftTrim;
-    const trimmedEndExclusive = endExclusive - rightTrim;
-
+    const trimmedStart = start + raw.length - leftTrimmed.length;
     return {
-        sql: sql.slice(trimmedStart, trimmedEndExclusive),
+        sql: statementSql,
         start: trimmedStart,
-        end: trimmedEndExclusive
+        end: terminated ? endExclusive + 1 : trimmedStart + statementSql.length
     };
 };
 
 export const splitSqlStatements = (sql: string): SqlStatementSegment[] => {
     const segments: SqlStatementSegment[] = [];
+    const trailingLineComment = /[^\S\r\n]*--[^\r\n]*/y;
     let segmentStart = 0;
 
     let inSingleQuote = false;
@@ -41,7 +42,7 @@ export const splitSqlStatements = (sql: string): SqlStatementSegment[] => {
         const next = sql[index + 1];
 
         if (inLineComment) {
-            if (current === '\n') {
+            if (current === '\n' || current === '\r') {
                 inLineComment = false;
             }
             index += 1;
@@ -107,11 +108,18 @@ export const splitSqlStatements = (sql: string): SqlStatementSegment[] => {
         }
 
         if (current === ';') {
-            const segment = trimSegment(sql, segmentStart, index);
+            const segment = trimSegment(sql, segmentStart, index, true);
+            segmentStart = index + 1;
             if (segment) {
                 segments.push(segment);
+                // A same-line comment after a terminator should not start the next statement.
+                trailingLineComment.lastIndex = segmentStart;
+                if (trailingLineComment.test(sql)) {
+                    segmentStart = trailingLineComment.lastIndex;
+                }
             }
-            segmentStart = index + 1;
+            index = segmentStart;
+            continue;
         }
 
         index += 1;
@@ -127,25 +135,35 @@ export const splitSqlStatements = (sql: string): SqlStatementSegment[] => {
 
 export const statementAtCursor = (
     sql: string,
-    cursorOffset: number
+    cursorOffset: number,
+    statements: readonly SqlStatementSegment[] = splitSqlStatements(sql)
 ): SqlStatementSegment | null => {
-    const statements = splitSqlStatements(sql);
-    if (statements.length === 0) {
-        return null;
-    }
-
     const normalizedOffset = Math.max(0, Math.min(cursorOffset, sql.length));
-    const directHit = statements.find(
-        (statement) => normalizedOffset >= statement.start && normalizedOffset <= statement.end
-    );
-    if (directHit) {
-        return directHit;
+    // Find the first statement starting after the cursor.
+    let low = 0;
+    let high = statements.length;
+    while (low < high) {
+        const middle = Math.floor((low + high) / 2);
+        if (statements[middle].start <= normalizedOffset) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
     }
 
-    const next = statements.find((statement) => statement.start > normalizedOffset);
-    if (next) {
-        return next;
+    const previous = statements[low - 1];
+    const next = statements[low];
+    if (!previous || !next) {
+        return previous ?? next ?? null;
     }
 
-    return statements[statements.length - 1];
+    // Keep the cursor with the preceding statement until it crosses a line break
+    // or reaches the start of the next statement.
+    if (
+        normalizedOffset <= previous.end ||
+        !/[\r\n]/.test(sql.slice(previous.end, normalizedOffset))
+    ) {
+        return previous;
+    }
+    return next;
 };
