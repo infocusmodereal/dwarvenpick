@@ -71,6 +71,7 @@ export const useQueryResultsWorkflow = ({
         pageToken?: string,
         previousPageTokens?: string[]
     ) => Promise<void>;
+    loadFirstResultsPage: (tabId: string, executionId: string) => void;
     view: QueryResultsView;
 } => {
     const [search, setSearch] = useState('');
@@ -99,8 +100,7 @@ export const useQueryResultsWorkflow = ({
     const [resultSortState, setResultSortState] = useState<ResultSortState>(null);
     const [resultGridScrollTop, setResultGridScrollTop] = useState(0);
     const exportMenuRef = useRef<HTMLDivElement>(null);
-    const feedbackRef = useRef(onFeedback);
-    feedbackRef.current = onFeedback;
+    const firstPageRequests = useRef(new Set<string>());
     const pageRequestVersion = useRef<Record<string, number>>({});
 
     useEffect(() => {
@@ -212,12 +212,44 @@ export const useQueryResultsWorkflow = ({
                         currentPageToken: pageToken,
                         previousPageTokens: previousPageTokens ?? currentTab.previousPageTokens,
                         rowLimitReached: payload.rowLimitReached,
-                        errorMessage: ''
+                        resultsError: undefined
                     };
                 })
             );
         },
         [readFriendlyError, resultsPageSize, updateWorkspaceTab]
+    );
+
+    const loadFirstResultsPage = useCallback(
+        (tabId: string, executionId: string) => {
+            const executionKey = `${tabId}:${executionId}`;
+            const requestKey = `${executionKey}:${resultsPageSize}`;
+            if (firstPageRequests.current.has(requestKey)) return;
+
+            firstPageRequests.current.add(requestKey);
+            const request = fetchQueryResultsPage(tabId, executionId, firstPageToken, []);
+            const version = pageRequestVersion.current[executionKey];
+            void request
+                .catch((error) =>
+                    updateWorkspaceTab(tabId, (parent) =>
+                        updateExecutionForId(parent, executionId, (current) =>
+                            version === pageRequestVersion.current[executionKey]
+                                ? {
+                                      ...current,
+                                      resultsError:
+                                          error instanceof Error
+                                              ? error.message
+                                              : 'Unable to load query results.'
+                                  }
+                                : current
+                        )
+                    )
+                )
+                .finally(() => {
+                    firstPageRequests.current.delete(requestKey);
+                });
+        },
+        [fetchQueryResultsPage, resultsPageSize, updateWorkspaceTab]
     );
 
     const handleLoadNextResults = useCallback(() => {
@@ -267,24 +299,22 @@ export const useQueryResultsWorkflow = ({
     }, [activeTab, fetchQueryResultsPage, onFeedback]);
 
     useEffect(() => {
-        if (!activeTab?.executionId || activeTab.executionStatus !== 'SUCCEEDED') {
+        if (
+            !activeTab?.executionId ||
+            activeTab.isExecuting ||
+            activeTab.executionStatus !== 'SUCCEEDED'
+        ) {
             return;
         }
 
         setResultGridScrollTop(0);
-        void fetchQueryResultsPage(activeTab.id, activeTab.executionId, firstPageToken, []).catch(
-            (error) =>
-                feedbackRef.current(
-                    error instanceof Error ? error.message : 'Unable to load result page.',
-                    'error'
-                )
-        );
+        loadFirstResultsPage(activeTab.id, activeTab.executionId);
     }, [
         activeTab?.executionId,
         activeTab?.executionStatus,
         activeTab?.id,
-        fetchQueryResultsPage,
-        resultsPageSize
+        activeTab?.isExecuting,
+        loadFirstResultsPage
     ]);
 
     const handleToggleResultSort = useCallback((columnIndex: number) => {
@@ -341,6 +371,7 @@ export const useQueryResultsWorkflow = ({
 
     return {
         fetchQueryResultsPage,
+        loadFirstResultsPage,
         view: {
             search,
             onSearchChange: (value) => {

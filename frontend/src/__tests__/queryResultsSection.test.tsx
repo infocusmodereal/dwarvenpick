@@ -5,6 +5,7 @@ import QueryResultsSection from '../workbench/sections/QueryResultsSection';
 import type { QueryResultsView } from '../workbench/useQueryResultsWorkflow';
 import { buildWorkspaceTab } from '../workbench/useWorkspaceTabs';
 import { queryCapabilities } from '../workbench/queryCapabilities';
+import { applyQueryExecutionStatus } from '../workbench/queryExecutionState';
 import { canExportLoadedResults } from '../workbench/queryResults';
 import type { CatalogDatasourceResponse } from '../workbench/types';
 
@@ -392,15 +393,52 @@ describe('QueryResultsSection', () => {
         expect(screen.getByRole('alert')).toHaveTextContent('Query timed out');
         fireEvent.click(screen.getByRole('tab', { name: 'Stats' }));
         expect(screen.getByRole('tabpanel')).toBeInTheDocument();
-        rerender(
+        const canceled = applyQueryExecutionStatus(resultTab, {
+            executionId: resultTab.executionId,
+            datasourceId: 'test',
+            status: 'CANCELED',
+            message: 'Query canceled. Write outcome is uncertain. Verify what committed.',
+            writeOutcomeUncertain: true,
+            submittedAt: '2026-01-01T00:00:00Z',
+            queryHash: 'hash',
+            rowCount: 0,
+            columnCount: 0,
+            rowLimitReached: false,
+            maxRowsPerQuery: 100,
+            maxRuntimeSeconds: 30,
+            credentialProfile: 'test-profile'
+        });
+        rerender(<QueryResultsSection tab={canceled} view={view()} onCopyCell={copy()} />);
+        expect(screen.getByLabelText('CANCELED')).toBeInTheDocument();
+        expect(screen.queryByLabelText('Failed')).not.toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent('Write outcome is uncertain.');
+    });
+    it('offers status recovery and history lookup using the original execution ID', () => {
+        const onOpenHistory = vi.fn();
+        const onRecoverExecution = vi.fn();
+        render(
             <QueryResultsSection
-                tab={{ ...resultTab, executionStatus: 'CANCELED' }}
+                tab={{
+                    ...resultTab,
+                    isExecuting: true,
+                    executionStatus: 'RUNNING',
+                    trackingIssue: { kind: 'status', message: 'Runtime record unavailable.' }
+                }}
                 view={view()}
                 onCopyCell={copy()}
+                onOpenHistory={onOpenHistory}
+                onRecoverExecution={onRecoverExecution}
             />
         );
-        expect(screen.getByLabelText('CANCELED')).toBeInTheDocument();
+        expect(screen.getByLabelText('Status unknown')).toBeInTheDocument();
+        expect(screen.getByText(/Execution ID exec-1/)).toBeInTheDocument();
+        expect(screen.queryByLabelText('Failed')).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Check status' }));
+        expect(onRecoverExecution).toHaveBeenCalledOnce();
+        fireEvent.click(screen.getByRole('button', { name: 'Open Query History' }));
+        expect(onOpenHistory).toHaveBeenCalledOnce();
     });
+
     it('requires a reported row cap for local JSON export while keeping CSV server-enforced', () => {
         const { rerender } = render(
             <QueryResultsSection

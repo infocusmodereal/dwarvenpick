@@ -65,7 +65,6 @@ import type {
     ManagedDatasourceResponse,
     MavenDriverPreset,
     ObjectInspectorResponse,
-    QueryExecutionStatusResponse,
     QueryRunMode,
     QueryValidationResponse,
     ResourceFormState,
@@ -74,7 +73,6 @@ import type {
     ResourceScriptSummaryResponse,
     ResourceVersionResponse,
     ScriptTransactionMode,
-    QueryStatusEventResponse,
     ReencryptCredentialsResponse,
     SystemHealthResponse,
     TestConnectionResponse,
@@ -88,14 +86,10 @@ import {
     defaultPoolSettings,
     defaultPortByEngine,
     defaultTlsSettings,
-    firstPageToken,
-    protectedGroupIds,
-    queryStatusPollingIntervalMs,
-    queryStatusPollingMaxAttempts
+    protectedGroupIds
 } from '../workbench/constants';
 import {
     adminIdentifierPattern,
-    isTerminalExecutionStatus,
     isValidEmailAddress,
     normalizeAdminIdentifier
 } from '../workbench/utils';
@@ -105,12 +99,11 @@ import {
     parseOptionsInput
 } from '../workbench/connectionUtils';
 import {
-    prepareTabForQueryExecution,
-    executionForId,
-    updateExecutionForId
+    activeQueryExecution,
+    prepareTabForQueryExecution
 } from '../workbench/queryExecutionState';
 import { buildQueryExecutionPayload, buildQueryValidationPayload } from '../workbench/queryPayload';
-import { submitWorkbenchQuery } from '../workbench/submitQuery';
+import { useQueryExecutionWorkflow } from '../workbench/useQueryExecutionWorkflow';
 import { useControlPlaneState } from '../workbench/useControlPlaneState';
 import { useAuditEvents } from '../workbench/useAuditEvents';
 import { useSchemaBrowser } from '../workbench/useSchemaBrowser';
@@ -408,10 +401,6 @@ export default function WorkspacePage() {
     } = useWorkspaceTabs(visibleDatasources);
     const editorRef = useRef<MonacoEditorNamespace.IStandaloneCodeEditor | null>(null);
     const monacoRef = useRef<typeof import('monaco-editor') | null>(null);
-    const queryStatusPollingTimersRef = useRef<
-        Record<string, ReturnType<typeof setTimeout> | undefined>
-    >({});
-    const queryEventsRef = useRef<EventSource | null>(null);
 
     const [adminGroups, setAdminGroups] = useState<GroupResponse[]>([]);
     const [adminDatasourceCatalog, setAdminDatasourceCatalog] = useState<
@@ -2249,7 +2238,11 @@ export default function WorkspacePage() {
         readFriendlyError
     });
 
-    const { fetchQueryResultsPage, view: queryResultsView } = useQueryResultsWorkflow({
+    const {
+        fetchQueryResultsPage,
+        loadFirstResultsPage,
+        view: queryResultsView
+    } = useQueryResultsWorkflow({
         activeTab,
         activeTabId,
         onFeedback: showWorkbenchNotice,
@@ -2257,10 +2250,11 @@ export default function WorkspacePage() {
         updateWorkspaceTab
     });
 
-    const fetchCsrfToken = useCallback(async (): Promise<CsrfTokenResponse> => {
+    const fetchCsrfToken = useCallback(async (signal?: AbortSignal): Promise<CsrfTokenResponse> => {
         const response = await fetch('/api/auth/csrf', {
             method: 'GET',
-            credentials: 'include'
+            credentials: 'include',
+            signal
         });
 
         if (!response.ok) {
@@ -3084,231 +3078,22 @@ export default function WorkspacePage() {
         [setActiveTabId, setWorkspaceTabs, workspaceTabsRef]
     );
 
-    const clearQueryStatusPolling = useCallback((tabId: string) => {
-        const timer = queryStatusPollingTimersRef.current[tabId];
-        if (timer) {
-            clearTimeout(timer);
-        }
-        delete queryStatusPollingTimersRef.current[tabId];
-    }, []);
-
-    const fetchExecutionStatus = useCallback(
-        async (
-            tabId: string,
-            executionId: string,
-            loadFirstResultsPageOnSuccess: boolean
-        ): Promise<QueryExecutionStatusResponse> => {
-            const response = await fetch(`/api/queries/${executionId}`, {
-                method: 'GET',
-                credentials: 'include'
-            });
-            if (!response.ok) {
-                throw new Error(await readFriendlyError(response));
-            }
-
-            const payload = (await response.json()) as QueryExecutionStatusResponse;
-            const terminal = isTerminalExecutionStatus(payload.status);
-            updateWorkspaceTab(tabId, (parent) =>
-                updateExecutionForId(parent, executionId, (currentTab) => {
-                    if (currentTab.executionId !== executionId) {
-                        return currentTab;
-                    }
-
-                    return {
-                        ...currentTab,
-                        executionDatasourceId: payload.datasourceId,
-                        executionStatus: payload.status,
-                        queryHash: payload.queryHash,
-                        statusMessage: payload.writeOutcomeUncertain ? '' : payload.message,
-                        errorMessage:
-                            payload.status === 'FAILED' || payload.writeOutcomeUncertain
-                                ? (payload.errorSummary ?? payload.message)
-                                : '',
-                        rowLimitReached: payload.rowLimitReached,
-                        submittedAt: payload.submittedAt ?? currentTab.submittedAt,
-                        startedAt: payload.startedAt ?? '',
-                        completedAt: payload.completedAt ?? '',
-                        rowCount: payload.rowCount,
-                        columnCount: payload.columnCount,
-                        maxRowsPerQuery: payload.maxRowsPerQuery,
-                        maxExportRows: payload.maxExportRows,
-                        maxRuntimeSeconds: payload.maxRuntimeSeconds,
-                        credentialProfile: payload.credentialProfile,
-                        scriptSummary: payload.scriptSummary ?? null,
-                        isExecuting: !terminal
-                    };
-                })
-            );
-
-            if (terminal) {
-                clearQueryStatusPolling(tabId);
-                void loadQueryHistory();
-            }
-
-            if (payload.status === 'SUCCEEDED' && loadFirstResultsPageOnSuccess) {
-                // The active-tab effect cannot populate a completed background tab.
-                await fetchQueryResultsPage(tabId, executionId, firstPageToken, []);
-            }
-
-            return payload;
-        },
-        [
-            clearQueryStatusPolling,
-            fetchQueryResultsPage,
-            loadQueryHistory,
-            readFriendlyError,
-            updateWorkspaceTab
-        ]
+    const showCancellationError = useCallback(
+        (message: string) => showWorkbenchNotice(message, 'error'),
+        [showWorkbenchNotice]
     );
-
-    const startQueryStatusPolling = useCallback(
-        (tabId: string, executionId: string) => {
-            clearQueryStatusPolling(tabId);
-            let attempts = 0;
-            let consecutiveFailures = 0;
-
-            const poll = async () => {
-                const trackedTab = workspaceTabsRef.current.find((tab) => tab.id === tabId);
-                const awaitingExecutionId =
-                    trackedTab &&
-                    ((trackedTab.isExecuting && !trackedTab.executionId) ||
-                        (trackedTab.planExecution?.isExecuting &&
-                            !trackedTab.planExecution.executionId));
-                if (
-                    !trackedTab ||
-                    (!executionForId(trackedTab, executionId) && !awaitingExecutionId)
-                ) {
-                    clearQueryStatusPolling(tabId);
-                    return;
-                }
-
-                try {
-                    const status = await fetchExecutionStatus(tabId, executionId, true);
-                    consecutiveFailures = 0;
-                    if (isTerminalExecutionStatus(status.status)) {
-                        clearQueryStatusPolling(tabId);
-                        return;
-                    }
-                } catch (error) {
-                    consecutiveFailures += 1;
-                    if (consecutiveFailures >= 3) {
-                        const message =
-                            error instanceof Error
-                                ? error.message
-                                : 'Execution status polling failed.';
-                        updateWorkspaceTab(tabId, (parent) =>
-                            updateExecutionForId(parent, executionId, (currentTab) => {
-                                if (
-                                    currentTab.executionId &&
-                                    currentTab.executionId !== executionId
-                                ) {
-                                    return currentTab;
-                                }
-
-                                return {
-                                    ...currentTab,
-                                    isExecuting: false,
-                                    executionStatus: 'FAILED',
-                                    statusMessage: 'Execution status unavailable.',
-                                    errorMessage: message
-                                };
-                            })
-                        );
-                        clearQueryStatusPolling(tabId);
-                        void loadQueryHistory();
-                        return;
-                    }
-                }
-
-                attempts += 1;
-                if (attempts >= queryStatusPollingMaxAttempts) {
-                    updateWorkspaceTab(tabId, (parent) =>
-                        updateExecutionForId(parent, executionId, (currentTab) => {
-                            if (currentTab.executionId && currentTab.executionId !== executionId) {
-                                return currentTab;
-                            }
-
-                            return {
-                                ...currentTab,
-                                isExecuting: false,
-                                executionStatus: 'FAILED',
-                                statusMessage: 'Execution polling timed out.',
-                                errorMessage:
-                                    'Status polling timed out before the server returned a terminal state.'
-                            };
-                        })
-                    );
-                    clearQueryStatusPolling(tabId);
-                    void loadQueryHistory();
-                    return;
-                }
-
-                queryStatusPollingTimersRef.current[tabId] = setTimeout(() => {
-                    void poll();
-                }, queryStatusPollingIntervalMs);
-            };
-
-            void poll();
-        },
-        [
-            clearQueryStatusPolling,
-            fetchExecutionStatus,
-            loadQueryHistory,
-            updateWorkspaceTab,
-            workspaceTabsRef
-        ]
-    );
-
-    const handleCancelRun = useCallback(
-        async (tabId: string, triggeredByShortcut = false) => {
-            const parent = workspaceTabsRef.current.find((candidate) => candidate.id === tabId);
-            const tab = parent?.planExecution?.isExecuting ? parent.planExecution : parent;
-            if (!tab || !tab.executionId || isTerminalExecutionStatus(tab.executionStatus)) {
-                updateWorkspaceTab(tabId, (currentTab) => ({
-                    ...currentTab,
-                    statusMessage: triggeredByShortcut
-                        ? 'No query is running for this tab.'
-                        : currentTab.statusMessage,
-                    errorMessage: ''
-                }));
-                return;
-            }
-
-            try {
-                const csrfToken = await fetchCsrfToken();
-                const response = await fetch(`/api/queries/${tab.executionId}/cancel`, {
-                    method: 'POST',
-                    credentials: 'include',
-                    headers: {
-                        [csrfToken.headerName]: csrfToken.token
-                    }
-                });
-                if (!response.ok) {
-                    throw new Error(await readFriendlyError(response));
-                }
-
-                clearQueryStatusPolling(tabId);
-                await fetchExecutionStatus(tabId, tab.executionId, true);
-            } catch (error) {
-                const message =
-                    error instanceof Error ? error.message : 'Failed to cancel query execution.';
-                updateWorkspaceTab(tabId, (currentTab) =>
-                    updateExecutionForId(currentTab, tab.executionId, (execution) => ({
-                        ...execution,
-                        errorMessage: message
-                    }))
-                );
-            }
-        },
-        [
-            clearQueryStatusPolling,
-            fetchCsrfToken,
-            fetchExecutionStatus,
-            readFriendlyError,
-            updateWorkspaceTab,
-            workspaceTabsRef
-        ]
-    );
+    const { runQuery, closeRun, recoverRun, cancelRun } = useQueryExecutionWorkflow({
+        actorId: currentUser?.userId ?? null,
+        enabled: tabsHydrated,
+        fetchCsrfToken,
+        loadFirstResultsPage,
+        loadQueryHistory,
+        onCancelError: showCancellationError,
+        readFriendlyError,
+        updateWorkspaceTab
+    });
+    const activeExecution = activeTab ? activeQueryExecution(activeTab) : undefined;
+    const canCancelActiveRun = Boolean(activeExecution?.executionId);
 
     const handleCloseTab = useCallback(
         (tabId: string) => {
@@ -3317,17 +3102,23 @@ export default function WorkspacePage() {
                 return;
             }
 
-            clearQueryStatusPolling(tabId);
+            const closingExecution = activeQueryExecution(closingTab);
+            if (
+                closingExecution &&
+                (!closingExecution.executionId || closingExecution.trackingIssue) &&
+                !window.confirm(
+                    'Close this tab with an unconfirmed execution? Check Query History and verify any writes before starting a new execution.'
+                )
+            ) {
+                return;
+            }
+            closeRun(tabId);
             const resourceAutosaveTimer = resourceAutosaveTimerRef.current[tabId];
             if (resourceAutosaveTimer) {
                 window.clearTimeout(resourceAutosaveTimer);
                 delete resourceAutosaveTimerRef.current[tabId];
             }
             delete resourceAutosaveSnapshotRef.current[tabId];
-            if (closingTab.isExecuting || closingTab.planExecution?.isExecuting) {
-                void handleCancelRun(tabId);
-            }
-
             setWorkspaceTabs((currentTabs) => {
                 if (currentTabs.length <= 1) {
                     const replacementTab = buildWorkspaceTab(
@@ -3349,15 +3140,7 @@ export default function WorkspacePage() {
                 return remainingTabs;
             });
         },
-        [
-            activeTabId,
-            clearQueryStatusPolling,
-            handleCancelRun,
-            setActiveTabId,
-            setWorkspaceTabs,
-            visibleDatasources,
-            workspaceTabs
-        ]
+        [activeTabId, closeRun, setActiveTabId, setWorkspaceTabs, visibleDatasources, workspaceTabs]
     );
 
     const clearValidationMarkers = useCallback(() => {
@@ -3435,73 +3218,23 @@ export default function WorkspacePage() {
                 return;
             }
 
-            const isPlanRun = runKind === 'explain' || runKind === 'analyze';
-            const updateRun = (updater: (current: WorkspaceTab) => WorkspaceTab) =>
-                updateWorkspaceTab(tabId, (parent) =>
-                    isPlanRun
-                        ? { ...parent, planExecution: updater(parent.planExecution ?? parent) }
-                        : updater(parent)
-                );
             clearValidationMarkers();
-            updateWorkspaceTab(tabId, (currentTab) =>
-                isPlanRun
-                    ? {
-                          ...currentTab,
-                          planExecution: prepareTabForQueryExecution(currentTab, modeLabel, runKind)
-                      }
-                    : prepareTabForQueryExecution(currentTab, modeLabel, runKind)
-            );
-
-            try {
-                const csrfToken = await fetchCsrfToken();
-                const requestPayload = buildQueryExecutionPayload(
-                    tab,
-                    datasourceId,
-                    normalizedSql,
-                    {
-                        includeCredentialProfile: isSystemAdmin,
-                        includeJustification:
-                            effectiveProfilePolicy?.justificationMode === 'PROFILE_REQUIRED',
-                        modeLabel,
-                        scriptStopOnError,
-                        scriptTransactionMode
-                    }
-                );
-                const payload = await submitWorkbenchQuery(
-                    requestPayload,
-                    csrfToken,
-                    readFriendlyError
-                );
-                updateRun((currentTab) => ({
-                    ...currentTab,
-                    executionId: payload.executionId,
-                    executionDatasourceId: payload.datasourceId,
-                    executionStatus: payload.status,
-                    queryHash: payload.queryHash,
-                    statusMessage: payload.writeOutcomeUncertain ? '' : payload.message,
-                    errorMessage: payload.writeOutcomeUncertain ? payload.message : ''
-                }));
-                startQueryStatusPolling(tabId, payload.executionId);
-            } catch (error) {
-                clearQueryStatusPolling(tabId);
-                const message = error instanceof Error ? error.message : 'Failed to run query.';
-                updateRun((currentTab) => ({
-                    ...currentTab,
-                    isExecuting: false,
-                    errorMessage: message,
-                    statusMessage: ''
-                }));
-            }
+            const requestPayload = buildQueryExecutionPayload(tab, datasourceId, normalizedSql, {
+                includeCredentialProfile: isSystemAdmin,
+                includeJustification:
+                    effectiveProfilePolicy?.justificationMode === 'PROFILE_REQUIRED',
+                modeLabel,
+                scriptStopOnError,
+                scriptTransactionMode
+            });
+            await runQuery(tabId, requestPayload, modeLabel, runKind);
         },
         [
-            clearQueryStatusPolling,
             clearValidationMarkers,
-            fetchCsrfToken,
             isSystemAdmin,
-            readFriendlyError,
+            runQuery,
             scriptStopOnError,
             scriptTransactionMode,
-            startQueryStatusPolling,
             updateWorkspaceTab,
             visibleDatasources,
             workspaceTabsRef
@@ -4659,12 +4392,9 @@ export default function WorkspacePage() {
                 return;
             }
 
-            if (
-                event.key === 'Escape' &&
-                (activeTab?.isExecuting || activeTab?.planExecution?.isExecuting)
-            ) {
+            if (event.key === 'Escape' && activeTab && canCancelActiveRun) {
                 event.preventDefault();
-                void handleCancelRun(activeTab.id, true);
+                void cancelRun(activeTab.id);
             }
         };
 
@@ -4672,96 +4402,10 @@ export default function WorkspacePage() {
         return () => {
             window.removeEventListener('keydown', handleKeyboardShortcut);
         };
-    }, [
-        activeTab?.id,
-        activeTab?.isExecuting,
-        activeTab?.planExecution?.isExecuting,
-        handleCancelRun,
-        handleRunSelection,
-        handleRunScript
-    ]);
-
-    useEffect(() => {
-        if (!tabsHydrated || typeof EventSource === 'undefined') {
-            return;
-        }
-
-        const eventSource = new EventSource('/api/queries/events', { withCredentials: true });
-        queryEventsRef.current = eventSource;
-
-        const handleStatusEvent = (event: Event) => {
-            const messageEvent = event as MessageEvent<string>;
-            if (!messageEvent.data) {
-                return;
-            }
-
-            let payload: QueryStatusEventResponse;
-            try {
-                payload = JSON.parse(messageEvent.data) as QueryStatusEventResponse;
-            } catch {
-                return;
-            }
-
-            const tab = workspaceTabsRef.current.find(
-                (candidate) => executionForId(candidate, payload.executionId)?.isExecuting
-            );
-            if (!tab) {
-                return;
-            }
-
-            const terminal = isTerminalExecutionStatus(payload.status);
-            updateWorkspaceTab(tab.id, (parent) =>
-                updateExecutionForId(parent, payload.executionId, (currentTab) => {
-                    if (currentTab.executionId !== payload.executionId) {
-                        return currentTab;
-                    }
-
-                    return {
-                        ...currentTab,
-                        executionStatus: payload.status,
-                        statusMessage: payload.message,
-                        isExecuting: !terminal,
-                        errorMessage:
-                            payload.status === 'FAILED'
-                                ? currentTab.errorMessage || payload.message
-                                : currentTab.errorMessage
-                    };
-                })
-            );
-
-            if (terminal) {
-                clearQueryStatusPolling(tab.id);
-                void fetchExecutionStatus(tab.id, payload.executionId, true);
-            }
-        };
-
-        eventSource.addEventListener('query-status', handleStatusEvent as EventListener);
-
-        return () => {
-            eventSource.removeEventListener('query-status', handleStatusEvent as EventListener);
-            eventSource.close();
-            if (queryEventsRef.current === eventSource) {
-                queryEventsRef.current = null;
-            }
-        };
-    }, [
-        clearQueryStatusPolling,
-        fetchExecutionStatus,
-        tabsHydrated,
-        updateWorkspaceTab,
-        workspaceTabsRef
-    ]);
+    }, [activeTab, cancelRun, canCancelActiveRun, handleRunSelection, handleRunScript]);
 
     useEffect(
         () => () => {
-            Object.values(queryStatusPollingTimersRef.current).forEach((timer) => {
-                if (timer) {
-                    clearTimeout(timer);
-                }
-            });
-            queryStatusPollingTimersRef.current = {};
-            queryEventsRef.current?.close();
-            queryEventsRef.current = null;
             monacoRef.current = null;
         },
         []
@@ -6786,12 +6430,12 @@ export default function WorkspacePage() {
                             <div className="editor-action-row" ref={editorActionRowRef}>
                                 <div className="row editor-primary-actions">
                                     <RunQueryButton
-                                        disabled={!activeTab || !selectedDatasource}
-                                        running={
-                                            (activeTab?.isExecuting ||
-                                                activeTab?.planExecution?.isExecuting) ??
-                                            false
+                                        disabled={
+                                            !activeTab ||
+                                            !selectedDatasource ||
+                                            Boolean(activeExecution)
                                         }
+                                        running={canCancelActiveRun}
                                         hasSelection={editorCursorLegend.selectedChars > 0}
                                         onRun={handleRunSelection}
                                         onSelection={() => {
@@ -6828,7 +6472,7 @@ export default function WorkspacePage() {
                                         }}
                                         onScript={handleRunScript}
                                         onCancel={() => {
-                                            if (activeTab) void handleCancelRun(activeTab.id);
+                                            if (activeTab) void cancelRun(activeTab.id);
                                         }}
                                     />
                                     <SqlActionControl
@@ -7178,6 +6822,11 @@ export default function WorkspacePage() {
                                         tab={activeTab}
                                         view={queryResultsView}
                                         onCopyCell={handleCopyCell}
+                                        onRecoverExecution={() => recoverRun(activeTab.id)}
+                                        onOpenHistory={() => setActiveSection('history')}
+                                        onRetryResults={(executionId) =>
+                                            loadFirstResultsPage(activeTab.id, executionId)
+                                        }
                                         expanded={resultsExpanded}
                                         onToggleExpanded={() =>
                                             setResultsExpanded((current) => !current)

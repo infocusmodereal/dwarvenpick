@@ -1,5 +1,6 @@
 import { firstPageToken } from './constants';
-import type { QueryRunMode, WorkspaceTab } from './types';
+import type { QueryExecutionStatusResponse, QueryRunMode, WorkspaceTab } from './types';
+import { isTerminalExecutionStatus } from './utils';
 
 export const queryRunStatusMessage = (modeLabel: QueryRunMode): string => {
     switch (modeLabel) {
@@ -26,6 +27,9 @@ export const prepareTabForQueryExecution = (
     ...tab,
     planExecution: undefined,
     executionDatasourceId: undefined,
+    trackingIssue: undefined,
+    writeOutcomeWarning: undefined,
+    resultsError: undefined,
     isExecuting: true,
     executionId: '',
     executionStatus: '',
@@ -68,3 +72,53 @@ export const updateExecutionForId = (
         return { ...tab, planExecution: updater(tab.planExecution) };
     return tab.executionId === executionId ? updater(tab) : tab;
 };
+
+export const activeQueryExecution = (tab: WorkspaceTab): WorkspaceTab | undefined =>
+    tab.planExecution?.isExecuting ? tab.planExecution : tab.isExecuting ? tab : undefined;
+
+export const queryTrackingLabels = (issue: WorkspaceTab['trackingIssue']) => {
+    if (!issue) return undefined;
+    return issue.kind === 'status'
+        ? { summary: 'Status unknown', badge: 'Unknown' }
+        : { summary: 'Submission unconfirmed', badge: 'Unconfirmed' };
+};
+
+export const queryExecutionMessages = ({
+    status,
+    message = '',
+    errorSummary,
+    writeOutcomeUncertain
+}: Pick<
+    QueryExecutionStatusResponse,
+    'status' | 'message' | 'errorSummary' | 'writeOutcomeUncertain'
+>) => {
+    const diagnostic = errorSummary ?? message;
+    return {
+        statusMessage: writeOutcomeUncertain ? '' : message,
+        errorMessage: status === 'FAILED' ? diagnostic : '',
+        writeOutcomeWarning: writeOutcomeUncertain && status !== 'FAILED' ? diagnostic : undefined
+    };
+};
+
+export const applyQueryExecutionStatus = (
+    execution: WorkspaceTab,
+    status: QueryExecutionStatusResponse
+): WorkspaceTab => ({
+    ...execution,
+    executionDatasourceId: status.datasourceId,
+    executionStatus: status.status,
+    queryHash: status.queryHash,
+    ...queryExecutionMessages(status),
+    rowLimitReached: status.rowLimitReached,
+    submittedAt: status.submittedAt ?? execution.submittedAt,
+    startedAt: status.startedAt ?? '',
+    completedAt: status.completedAt ?? '',
+    rowCount: status.rowCount,
+    columnCount: status.columnCount,
+    maxRowsPerQuery: status.maxRowsPerQuery,
+    maxExportRows: status.maxExportRows,
+    maxRuntimeSeconds: status.maxRuntimeSeconds,
+    credentialProfile: status.credentialProfile,
+    scriptSummary: status.scriptSummary ?? null,
+    isExecuting: !isTerminalExecutionStatus(status.status)
+});

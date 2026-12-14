@@ -1,5 +1,6 @@
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import type { WorkspaceTab } from '../types';
+import { activeQueryExecution, queryTrackingLabels } from '../queryExecutionState';
 import { EditorTabCloseIcon, EditorTabMenuIcon, IconGlyph } from './WorkbenchIcons';
 
 type QueryTabsBarProps = {
@@ -79,71 +80,89 @@ export default function QueryTabsBar({
         <>
             <div className="editor-tabs-row" ref={editorTabsRowRef}>
                 <div className="editor-tabs" role="tablist" aria-label="SQL tabs">
-                    {workspaceTabs.map((tab) => (
-                        <div
-                            key={tab.id}
-                            role="presentation"
-                            className={tab.id === activeTabId ? 'editor-tab active' : 'editor-tab'}
-                        >
-                            <button
-                                type="button"
-                                role="tab"
-                                className="editor-tab-trigger"
-                                aria-selected={tab.id === activeTabId}
-                                onClick={() => onSelectTab(tab.id)}
-                                title={tab.title}
+                    {workspaceTabs.map((tab) => {
+                        const execution = activeQueryExecution(tab);
+                        const tracking = queryTrackingLabels(execution?.trackingIssue);
+                        return (
+                            <div
+                                key={tab.id}
+                                role="presentation"
+                                className={
+                                    tab.id === activeTabId ? 'editor-tab active' : 'editor-tab'
+                                }
                             >
-                                <span>{tab.title}</span>
-                                {tab.isExecuting ? (
-                                    <span className="editor-tab-running">Running</span>
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    className="editor-tab-trigger"
+                                    aria-selected={tab.id === activeTabId}
+                                    aria-label={
+                                        tracking ? `${tab.title}, ${tracking.summary}` : undefined
+                                    }
+                                    onClick={() => onSelectTab(tab.id)}
+                                    title={tab.title}
+                                >
+                                    <span>{tab.title}</span>
+                                    {execution && (
+                                        <span
+                                            className={
+                                                tracking
+                                                    ? 'editor-tab-status is-warning'
+                                                    : 'editor-tab-status'
+                                            }
+                                            title={tracking?.summary}
+                                        >
+                                            {tracking?.badge ?? 'Running'}
+                                        </span>
+                                    )}
+                                </button>
+                                <button
+                                    type="button"
+                                    className="editor-tab-close"
+                                    title="Close tab"
+                                    aria-label={`Close ${tab.title}`}
+                                    disabled={workspaceTabs.length <= 1}
+                                    onClick={(event) => {
+                                        event.stopPropagation();
+                                        onCloseTab(tab.id);
+                                    }}
+                                >
+                                    <EditorTabCloseIcon />
+                                </button>
+                                {tab.id === activeTabId ? (
+                                    <div className="editor-tab-menu-anchor" ref={menuAnchorRef}>
+                                        <button
+                                            type="button"
+                                            className="editor-tab-menu-trigger"
+                                            title="Tab actions"
+                                            aria-label="Tab actions"
+                                            onClick={(event) => {
+                                                const triggerRect =
+                                                    event.currentTarget.getBoundingClientRect();
+                                                setMenuOpen((current) => {
+                                                    const next = !current;
+                                                    setMenuPosition(
+                                                        next
+                                                            ? {
+                                                                  top: triggerRect.bottom + 6,
+                                                                  left: Math.max(
+                                                                      12,
+                                                                      triggerRect.right - 188
+                                                                  )
+                                                              }
+                                                            : null
+                                                    );
+                                                    return next;
+                                                });
+                                            }}
+                                        >
+                                            <EditorTabMenuIcon />
+                                        </button>
+                                    </div>
                                 ) : null}
-                            </button>
-                            <button
-                                type="button"
-                                className="editor-tab-close"
-                                title="Close tab"
-                                aria-label={`Close ${tab.title}`}
-                                disabled={workspaceTabs.length <= 1}
-                                onClick={(event) => {
-                                    event.stopPropagation();
-                                    onCloseTab(tab.id);
-                                }}
-                            >
-                                <EditorTabCloseIcon />
-                            </button>
-                            {tab.id === activeTabId ? (
-                                <div className="editor-tab-menu-anchor" ref={menuAnchorRef}>
-                                    <button
-                                        type="button"
-                                        className="editor-tab-menu-trigger"
-                                        title="Tab actions"
-                                        aria-label="Tab actions"
-                                        onClick={(event) => {
-                                            const triggerRect =
-                                                event.currentTarget.getBoundingClientRect();
-                                            setMenuOpen((current) => {
-                                                const next = !current;
-                                                setMenuPosition(
-                                                    next
-                                                        ? {
-                                                              top: triggerRect.bottom + 6,
-                                                              left: Math.max(
-                                                                  12,
-                                                                  triggerRect.right - 188
-                                                              )
-                                                          }
-                                                        : null
-                                                );
-                                                return next;
-                                            });
-                                        }}
-                                    >
-                                        <EditorTabMenuIcon />
-                                    </button>
-                                </div>
-                            ) : null}
-                        </div>
-                    ))}
+                            </div>
+                        );
+                    })}
                     <button
                         type="button"
                         className="editor-tab-add"

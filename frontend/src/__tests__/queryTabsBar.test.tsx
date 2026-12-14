@@ -59,6 +59,42 @@ describe('QueryTabsBar', () => {
         });
     });
 
+    it('distinguishes status and submission uncertainty on inactive query and plan tabs', () => {
+        const queryThree = buildWorkspaceTab('datasource-2', 'Query 3');
+        render(
+            <QueryTabsBar
+                workspaceTabs={[
+                    {
+                        ...queryOne,
+                        executionStatus: 'RUNNING',
+                        trackingIssue: { kind: 'status', message: 'Status is unavailable.' }
+                    },
+                    queryTwo,
+                    {
+                        ...queryThree,
+                        planExecution: {
+                            ...queryThree,
+                            isExecuting: true,
+                            lastRunKind: 'explain',
+                            trackingIssue: { kind: 'submission', message: 'Response was lost.' }
+                        }
+                    }
+                ]}
+                activeTabId="tab-2"
+                editorTabsRowRef={createRef<HTMLDivElement>()}
+                {...callbacks()}
+            />
+        );
+
+        const queryTab = screen.getByRole('tab', { name: 'Query 1, Status unknown' });
+        const planTab = screen.getByRole('tab', { name: 'Query 3, Submission unconfirmed' });
+        expect(queryTab).toHaveAttribute('aria-selected', 'false');
+        expect(planTab).toHaveAttribute('aria-selected', 'false');
+        expect(queryTab).toHaveTextContent('Unknown');
+        expect(planTab).toHaveTextContent('Unconfirmed');
+        expect(screen.queryByText('Running')).not.toBeInTheDocument();
+    });
+
     it('disables closing the final tab', () => {
         render(
             <QueryTabsBar
