@@ -514,6 +514,8 @@ export type WorkspaceTab = PersistentWorkspaceTab & {
     isExecuting: boolean;
     statusMessage: string;
     errorMessage: string;
+    trackingIssue?: { kind: 'submission' | 'status' | 'history'; message: string };
+    resultsError?: string;
     lastRunKind: 'query' | 'explain' | 'analyze' | 'script';
     executionId: string;
     executionStatus: string;

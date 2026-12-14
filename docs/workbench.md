@@ -199,7 +199,11 @@ Connections uses a compact table with local search and engine filtering. Endpoin
 
 ## Retrying a query submission
 
-API clients can send an `Idempotency-Key` header with `POST /api/queries`. Generate a fresh key for each intended execution and reuse it when retrying the same request after a transport error. The Workbench reuses its key once if the submission response is lost. The server returns the original execution ID and state while its runtime record is retained. After that record expires, the same key returns HTTP 409 with the original execution ID. Changing the query, connection, profile, default schema, justification or execution options with the same key returns HTTP 409.
+API clients can send an `Idempotency-Key` header with `POST /api/queries`. Generate a fresh key for each intended execution and reuse it when retrying the same request after a transport error. The server returns the original execution ID and state while its runtime record is retained. After that record expires, the same key returns HTTP 409 with the original execution ID. Changing the query, connection, profile, default schema, justification or execution options with the same key returns HTTP 409.
+
+If the Workbench loses the submission response, it retries once with the same key when it can verify the signed-in account. **Retry original submission** repeats the original request, including the SQL and connection shown at submission. It can start that execution if the server never accepted it. If the server reports that its live status expired, use **Open Query History** to look up the original execution before closing the tab or running the SQL again.
+
+For a query or plan with an execution ID, **Status unknown** means the Workbench cannot confirm the server's current state. The tab keeps tracking the original execution and still supports cancellation. Automatic retries are bounded. Use **Check status** to resume checking the same execution. If its live record is unavailable, open **Query History** and match the entry to the displayed execution ID. A results download error can be retried independently after the execution has succeeded.
 
 An execution status with `writeOutcomeUncertain: true` means Dwarvenpick did not finish confirming a write that might have reached the database. Find the original execution in Query History and verify what committed on the target before starting another execution.
 

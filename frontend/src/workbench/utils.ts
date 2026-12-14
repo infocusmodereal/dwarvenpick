@@ -49,6 +49,9 @@ export const isValidEmailAddress = (value: string): boolean =>
 export const isTerminalExecutionStatus = (status: string): boolean =>
     status === 'SUCCEEDED' || status === 'FAILED' || status === 'CANCELED';
 
+export const isExecutionStatus = (status: string): boolean =>
+    status === 'QUEUED' || status === 'RUNNING' || isTerminalExecutionStatus(status);
+
 export const toIsoTimestamp = (value: string): string | null => {
     const trimmed = value.trim();
     if (!trimmed) {

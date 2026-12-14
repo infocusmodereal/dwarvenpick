@@ -1,5 +1,6 @@
 import { firstPageToken } from './constants';
-import type { QueryRunMode, WorkspaceTab } from './types';
+import type { QueryExecutionStatusResponse, QueryRunMode, WorkspaceTab } from './types';
+import { isTerminalExecutionStatus } from './utils';
 
 export const queryRunStatusMessage = (modeLabel: QueryRunMode): string => {
     switch (modeLabel) {
@@ -26,6 +27,8 @@ export const prepareTabForQueryExecution = (
     ...tab,
     planExecution: undefined,
     executionDatasourceId: undefined,
+    trackingIssue: undefined,
+    resultsError: undefined,
     isExecuting: true,
     executionId: '',
     executionStatus: '',
@@ -68,3 +71,30 @@ export const updateExecutionForId = (
         return { ...tab, planExecution: updater(tab.planExecution) };
     return tab.executionId === executionId ? updater(tab) : tab;
 };
+
+export const applyQueryExecutionStatus = (
+    execution: WorkspaceTab,
+    status: QueryExecutionStatusResponse
+): WorkspaceTab => ({
+    ...execution,
+    executionDatasourceId: status.datasourceId,
+    executionStatus: status.status,
+    queryHash: status.queryHash,
+    statusMessage: status.writeOutcomeUncertain ? '' : status.message,
+    errorMessage:
+        status.status === 'FAILED' || status.writeOutcomeUncertain
+            ? (status.errorSummary ?? status.message)
+            : '',
+    rowLimitReached: status.rowLimitReached,
+    submittedAt: status.submittedAt ?? execution.submittedAt,
+    startedAt: status.startedAt ?? '',
+    completedAt: status.completedAt ?? '',
+    rowCount: status.rowCount,
+    columnCount: status.columnCount,
+    maxRowsPerQuery: status.maxRowsPerQuery,
+    maxExportRows: status.maxExportRows,
+    maxRuntimeSeconds: status.maxRuntimeSeconds,
+    credentialProfile: status.credentialProfile,
+    scriptSummary: status.scriptSummary ?? null,
+    isExecuting: !isTerminalExecutionStatus(status.status)
+});

@@ -18,6 +18,9 @@ type Props = {
     onClear?: () => void;
     onExplain?: () => void;
     onPlanPage?: (token: string, previousTokens: string[]) => void;
+    onRecoverExecution?: () => void;
+    onOpenHistory?: () => void;
+    onRetryResults?: (executionId: string) => void;
     capabilities?: QueryCapabilities;
     getConnectionName?: (id: string) => string;
     canExport?: boolean;
@@ -59,6 +62,11 @@ function ExecutionSummary({
         ['CANCELED', 'CANCELLED', 'TIMED_OUT'].includes(execution.executionStatus) ||
         execution.rowLimitReached;
     const failed = execution.executionStatus === 'FAILED' || !!execution.errorMessage;
+    const trackingLabel = execution.trackingIssue
+        ? execution.trackingIssue.kind === 'status'
+            ? 'Status unknown'
+            : 'Submission unconfirmed'
+        : '';
     const duration =
         execution.startedAt && execution.completedAt
             ? formatExecutionDuration(execution.startedAt, execution.completedAt)
@@ -69,10 +77,14 @@ function ExecutionSummary({
             {execution.executionId || execution.isExecuting || failed ? (
                 <>
                     <span
-                        className={`execution-state ${failed ? 'is-error' : warning ? 'is-warning' : execution.isExecuting ? 'is-running' : 'is-success'}`}
-                        title={execution.isExecuting ? 'Running' : execution.executionStatus}
+                        className={`execution-state ${trackingLabel ? 'is-warning' : failed ? 'is-error' : warning ? 'is-warning' : execution.isExecuting ? 'is-running' : 'is-success'}`}
+                        title={
+                            trackingLabel ||
+                            (execution.isExecuting ? 'Running' : execution.executionStatus)
+                        }
                         aria-label={
-                            execution.isExecuting
+                            trackingLabel ||
+                            (execution.isExecuting
                                 ? 'Running'
                                 : failed
                                   ? 'Failed'
@@ -80,10 +92,12 @@ function ExecutionSummary({
                                     ? execution.rowLimitReached
                                         ? 'Partial: query row limit reached'
                                         : execution.executionStatus
-                                    : 'Succeeded'
+                                    : 'Succeeded')
                         }
                     >
-                        {execution.isExecuting ? (
+                        {trackingLabel ? (
+                            '!'
+                        ) : execution.isExecuting ? (
                             <span className="execution-spinner" />
                         ) : failed ? (
                             '×'
@@ -93,7 +107,9 @@ function ExecutionSummary({
                             '✓'
                         )}
                     </span>
-                    {execution.isExecuting ? (
+                    {trackingLabel ? (
+                        <span>{trackingLabel}</span>
+                    ) : execution.isExecuting ? (
                         <span>{execution.executionStatus === 'QUEUED' ? 'Queued' : 'Running'}</span>
                     ) : failed ? (
                         <span>Failed</span>
@@ -140,6 +156,9 @@ export default function QueryResultsSection({
     onClear,
     onExplain,
     onPlanPage,
+    onRecoverExecution,
+    onOpenHistory,
+    onRetryResults,
     capabilities,
     getConnectionName,
     canExport = true,
@@ -171,6 +190,8 @@ export default function QueryResultsSection({
         tab.planExecution ??
         (tab.lastRunKind === 'explain' || tab.lastRunKind === 'analyze' ? tab : undefined);
     const displayedExecution = panel === 'plan' ? plan : tab;
+    const trackedExecution = plan?.trackingIssue ? plan : tab;
+    const trackingIssue = trackedExecution.trackingIssue;
     const executionConnectionId = displayedExecution?.executionDatasourceId;
     const executionConnection = executionConnectionId
         ? (getConnectionName?.(executionConnectionId) ?? executionConnectionId)
@@ -741,6 +762,49 @@ export default function QueryResultsSection({
                     {tab.errorMessage}
                 </div>
             )}
+            {trackingIssue && (
+                <div className="result-warning row" role="status">
+                    <span>
+                        {trackingIssue.message}
+                        {trackingIssue.kind === 'submission' &&
+                            ' Retrying can start the original SQL on its original connection if the server never accepted it.'}
+                        {trackedExecution.executionId &&
+                            ` Execution ID ${trackedExecution.executionId}.`}
+                    </span>
+                    {trackingIssue.kind !== 'history' && (
+                        <button
+                            type="button"
+                            className="labeled-action-button"
+                            onClick={onRecoverExecution}
+                        >
+                            {trackingIssue.kind === 'status'
+                                ? 'Check status'
+                                : 'Retry original submission'}
+                        </button>
+                    )}
+                    {trackingIssue.kind !== 'submission' && (
+                        <button
+                            type="button"
+                            className="labeled-action-button"
+                            onClick={onOpenHistory}
+                        >
+                            Open Query History
+                        </button>
+                    )}
+                </div>
+            )}
+            {displayedExecution?.resultsError && (
+                <div className="result-warning row" role="status">
+                    <span>Unable to load results. {displayedExecution.resultsError}</span>
+                    <button
+                        type="button"
+                        className="labeled-action-button"
+                        onClick={() => onRetryResults?.(displayedExecution.executionId)}
+                    >
+                        Retry loading results
+                    </button>
+                </div>
+            )}
             {displayedExecution?.rowLimitReached && (
                 <div className="result-warning">
                     Query row limit reached. These results may be partial.
@@ -765,7 +829,7 @@ export default function QueryResultsSection({
                 {panel === 'plan' ? (
                     <div className="result-plan">
                         {plan && <div className="result-plan-actions">{explainButton}</div>}
-                        {plan?.isExecuting ? (
+                        {plan?.trackingIssue || plan?.resultsError ? null : plan?.isExecuting ? (
                             <div className="result-plan-empty" role="status">
                                 <span className="execution-spinner" />
                                 <span>Generating plan…</span>
@@ -1083,7 +1147,7 @@ export default function QueryResultsSection({
                             </footer>
                         )}
                     </div>
-                ) : (
+                ) : tab.trackingIssue || tab.resultsError ? null : (
                     <div className="result-empty-state">
                         {tab.isExecuting
                             ? 'Waiting for execution to finish…'

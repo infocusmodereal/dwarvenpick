@@ -401,6 +401,32 @@ describe('QueryResultsSection', () => {
         );
         expect(screen.getByLabelText('CANCELED')).toBeInTheDocument();
     });
+    it('offers status recovery and history lookup using the original execution ID', () => {
+        const onOpenHistory = vi.fn();
+        const onRecoverExecution = vi.fn();
+        render(
+            <QueryResultsSection
+                tab={{
+                    ...resultTab,
+                    isExecuting: true,
+                    executionStatus: 'RUNNING',
+                    trackingIssue: { kind: 'status', message: 'Runtime record unavailable.' }
+                }}
+                view={view()}
+                onCopyCell={copy()}
+                onOpenHistory={onOpenHistory}
+                onRecoverExecution={onRecoverExecution}
+            />
+        );
+        expect(screen.getByLabelText('Status unknown')).toBeInTheDocument();
+        expect(screen.getByText(/Execution ID exec-1/)).toBeInTheDocument();
+        expect(screen.queryByLabelText('Failed')).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Check status' }));
+        expect(onRecoverExecution).toHaveBeenCalledOnce();
+        fireEvent.click(screen.getByRole('button', { name: 'Open Query History' }));
+        expect(onOpenHistory).toHaveBeenCalledOnce();
+    });
+
     it('requires a reported row cap for local JSON export while keeping CSV server-enforced', () => {
         const { rerender } = render(
             <QueryResultsSection
