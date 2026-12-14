@@ -80,6 +80,7 @@ escaping. Spreadsheet applications can change CSV interpretation when re-saving.
 - Script-backed tabs autosave edits and show their save status in the editor toolbar. Closing a
   script tab waits for the server to save its latest edits. If the save fails or the script has
   a newer revision, the tab keeps your draft and offers **Retry save** or **Discard and close**.
+  If a save reply is lost, retry checks the saved revision before sending another write.
 - Edit mode includes version history so owners can review and restore previous saved revisions.
 
 ## Execution and results

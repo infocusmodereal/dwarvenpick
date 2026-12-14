@@ -135,7 +135,7 @@ import QueryResultsSection from '../workbench/sections/QueryResultsSection';
 import RunQueryButton from '../workbench/components/RunQueryButton';
 import { queryCapabilities } from '../workbench/queryCapabilities';
 import { canExportLoadedResults } from '../workbench/queryResults';
-import { useResourceTabAutosave } from '../workbench/useResourceTabAutosave';
+import { ScriptSaveRejected, useResourceTabAutosave } from '../workbench/useResourceTabAutosave';
 import ResourceManagerSection from '../workbench/sections/ResourceManagerSection';
 import SystemHealthSection from '../workbench/sections/SystemHealthSection';
 import { chevronDownIcon, chevronRightIcon, resolveDatasourceIcon } from '../workbench/icons';
@@ -2420,6 +2420,7 @@ export default function WorkspacePage() {
             const response = await fetch(`/api/resources/${resourceId}`, {
                 method: 'GET',
                 credentials: 'include',
+                cache: 'no-store',
                 signal
             });
             if (!response.ok) {
@@ -3070,9 +3071,11 @@ export default function WorkspacePage() {
         async (tab: WorkspaceTab, signal: AbortSignal): Promise<ResourceScriptResponse> => {
             const resourceTitle = tab.resourceTitle?.trim() || tab.title.trim();
             const titleError = validateResourceTitle(resourceTitle);
-            if (titleError) throw new Error(titleError);
+            if (titleError) throw new ScriptSaveRejected(titleError);
             if (tab.resourceRevision === undefined) {
-                throw new Error('The saved revision is unknown. Copy your draft before closing.');
+                throw new ScriptSaveRejected(
+                    'The saved revision is unknown. Copy your draft before closing.'
+                );
             }
 
             const csrfToken = await fetchCsrfToken(signal);
@@ -3093,7 +3096,11 @@ export default function WorkspacePage() {
             });
 
             if (!response.ok) {
-                throw new Error(await readFriendlyError(response, true));
+                const message = await readFriendlyError(response, true);
+                if ([400, 401, 403, 404, 409, 428].includes(response.status)) {
+                    throw new ScriptSaveRejected(message, response.status);
+                }
+                throw new Error(message);
             }
 
             return (await response.json()) as ResourceScriptResponse;

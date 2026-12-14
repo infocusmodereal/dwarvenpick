@@ -48,7 +48,7 @@ function startWorkspace(
     patch: Patch,
     options: {
         draftSql?: string;
-        serverScript?: ResourceScriptResponse;
+        readScript?: () => ResourceScriptResponse;
         submitQuery?: (signal?: AbortSignal | null) => Promise<Response>;
     } = {}
 ) {
@@ -89,7 +89,7 @@ function startWorkspace(
             if (url === '/api/auth/csrf')
                 return Response.json({ headerName: 'X-Csrf', token: 'test' });
             if (url === '/api/resources/script') {
-                return Response.json(options.serverScript ?? savedScript);
+                return Response.json(options.readScript?.() ?? savedScript);
             }
             if (url === '/api/resources/script/content') {
                 expect(request?.method).toBe('PATCH');
@@ -209,6 +209,10 @@ describe('saving a linked Workbench tab', () => {
         expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Retry save' }));
         expect(await screen.findByText('Saved')).toBeInTheDocument();
+        expect(patch).toHaveBeenLastCalledWith(
+            expect.objectContaining({ expectedRevision: 4, sql: 'SELECT 2;' }),
+            expect.anything()
+        );
 
         fireEvent.change(editor, { target: { value: 'SELECT 3;' } });
         closeScriptTab();
@@ -265,11 +269,101 @@ describe('saving a linked Workbench tab', () => {
         expect(patch).toHaveBeenCalledOnce();
     });
 
+    it.each([
+        { scenario: 'retry confirms the saved draft without another write', newerSql: undefined },
+        { scenario: 'close saves newer edits at the verified revision', newerSql: 'SELECT 3;' }
+    ])('recovers a lost save response when $scenario', async ({ newerSql }) => {
+        let server = savedScript;
+        const patch = vi
+            .fn<Patch>()
+            .mockImplementationOnce(async () => {
+                server = { ...savedScript, sql: 'SELECT 2;', currentRevision: 5 };
+                throw new Error('Reply lost.');
+            })
+            .mockResolvedValueOnce(
+                Response.json({ ...savedScript, sql: newerSql, currentRevision: 6 })
+            );
+        startWorkspace(patch, { readScript: () => server });
+        const editor = await screen.findByRole('textbox', { name: 'SQL editor' });
+
+        fireEvent.change(editor, { target: { value: 'SELECT 2;' } });
+        closeScriptTab();
+        expect(await screen.findByText('Reply lost.')).toBeInTheDocument();
+
+        if (newerSql) {
+            fireEvent.change(editor, { target: { value: newerSql } });
+            closeScriptTab();
+            await waitFor(() =>
+                expect(screen.queryByRole('tab', { name: 'Orders' })).not.toBeInTheDocument()
+            );
+            expect(patch).toHaveBeenCalledTimes(2);
+            expect(patch).toHaveBeenLastCalledWith(
+                expect.objectContaining({ sql: newerSql, expectedRevision: 5 }),
+                expect.anything()
+            );
+        } else {
+            fireEvent.click(screen.getByRole('button', { name: 'Retry save' }));
+            expect(await screen.findByText('Saved')).toBeInTheDocument();
+            expect(patch).toHaveBeenCalledOnce();
+        }
+    });
+
+    it('preserves a draft when the server revision matches its SQL but uses a different connection', async () => {
+        let server: ResourceScriptResponse = savedScript;
+        const patch = vi.fn<Patch>().mockImplementationOnce(async () => {
+            server = {
+                ...savedScript,
+                sql: 'SELECT 2;',
+                datasourceId: 'backup',
+                currentRevision: 5
+            };
+            throw new Error('Reply lost.');
+        });
+        startWorkspace(patch, { readScript: () => server });
+        const editor = await screen.findByRole('textbox', { name: 'SQL editor' });
+
+        fireEvent.change(editor, { target: { value: 'SELECT 2;' } });
+        closeScriptTab();
+        expect(await screen.findByText('Reply lost.')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Retry save' }));
+        expect(await screen.findByText(/The saved script has changed/)).toBeInTheDocument();
+        expect(editor).toHaveValue('SELECT 2;');
+        expect(screen.getByRole('button', { name: 'Active tab connection' })).toHaveTextContent(
+            'Primary'
+        );
+        expect(patch).toHaveBeenCalledOnce();
+    });
+
+    it('recovers when the first write commits between verification and the guarded retry', async () => {
+        let server = savedScript;
+        const patch = vi
+            .fn<Patch>()
+            .mockRejectedValueOnce(new Error('Reply lost.'))
+            .mockImplementationOnce(async () => {
+                server = { ...savedScript, sql: 'SELECT 2;', currentRevision: 5 };
+                return Response.json(
+                    { error: 'The script changed on the server.' },
+                    { status: 409 }
+                );
+            });
+        startWorkspace(patch, { readScript: () => server });
+        const editor = await screen.findByRole('textbox', { name: 'SQL editor' });
+
+        fireEvent.change(editor, { target: { value: 'SELECT 2;' } });
+        closeScriptTab();
+        expect(await screen.findByText('Reply lost.')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Retry save' }));
+        expect(await screen.findByText('Saved')).toBeInTheDocument();
+        expect(patch).toHaveBeenCalledTimes(2);
+    });
+
     it('keeps a remembered draft with an older revision and issues no write', async () => {
         const patch = vi.fn();
         startWorkspace(patch, {
             draftSql: 'SELECT 9;',
-            serverScript: { ...savedScript, sql: 'SELECT 10;', currentRevision: 5 }
+            readScript: () => ({ ...savedScript, sql: 'SELECT 10;', currentRevision: 5 })
         });
         const editor = await screen.findByRole('textbox', { name: 'SQL editor' });
         expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
