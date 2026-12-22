@@ -114,15 +114,18 @@ observed warning breach before Prometheus evaluates it.
 
 Completed executions retain their existing outcome and history. The execution
 counter adds the bounded `failure_kind` label: `none` for success/cancellation,
-`query_error` for confirmed user SQL syntax/type errors, and `operational` for
-all other failures. No SQL, error text, users or paths become metric labels.
+`query_error` for confirmed user SQL syntax, type and analysis errors,
+and `operational` for all other failures. No SQL, error text, users or paths
+become metric labels.
 
 Classification applies only at the user JDBC statement execution boundary.
 Connection setup and application storage failures remain operational. The
 classifier uses a small allowlist of precise SQL states, MySQL/MariaDB syntax
-codes and StarRocks syntax/type diagnostics. Generic SQL state 42000 and the
-SQLSyntaxErrorException type are insufficient: they can also represent permission
-errors. Chained, unknown and ambiguous storage failures remain operational.
+codes and StarRocks diagnostics. For StarRocks analysis errors involving invalid
+GROUP BY or ORDER BY positions, prohibited WHERE expressions, ORDER BY subqueries
+or invalid DISTINCT combinations, both the full diagnostic and JDBC 42000/1064
+must match. Unresolved columns can share this code and remain operational.
+Chained, unknown and ambiguous storage failures remain operational.
 Scripts continuing after errors are query errors only when every failed statement
 is classified that way. Potentially executed writes and failures during rollback/connection reset remain operational.
 
