@@ -6,6 +6,7 @@ plugins {
 }
 
 extra["testcontainers.version"] = "1.21.0"
+extra["httpclient5.version"] = "5.6.4"
 extra["httpcore5.version"] = "5.4.3"
 
 fun releaseMetadataValue(name: String): String = System.getenv(name)?.trim()?.takeIf { it.isNotBlank() } ?: "unknown"
