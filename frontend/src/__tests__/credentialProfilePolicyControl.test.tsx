@@ -51,12 +51,6 @@ const ProfileControlHarness = ({ disabled = false }: { disabled?: boolean }) => 
 };
 
 describe('CredentialProfilePolicyControl', () => {
-    beforeAll(() => {
-        HTMLElement.prototype.showPopover = vi.fn();
-    });
-    afterAll(() => {
-        Reflect.deleteProperty(HTMLElement.prototype, 'showPopover');
-    });
     it('collapses policy details by default and expands with the keyboard', async () => {
         const user = userEvent.setup();
         render(<ProfileControlHarness />);
