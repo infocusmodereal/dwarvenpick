@@ -12,6 +12,44 @@ import java.sql.Statement
 
 class QueryFailureClassifierTests {
     @Test
+    fun `recognized StarRocks analysis errors are query errors`() {
+        val range = "Getting analyzing error from line 1, column 113 to line 1, column 127. Detail message: "
+        listOf(
+            "Getting analyzing error. Detail message: Group by position 9 is not in select list.",
+            "Getting analyzing error. Detail message: ORDER BY position 12 is not in select list.",
+            range + "WHERE clause cannot contain aggregations.",
+            range + "WHERE clause cannot contain window function.",
+            range + "WHERE clause cannot contain grouping.",
+            range + "ORDER BY clause cannot contain subquery.",
+            range + "for SELECT DISTINCT, ORDER BY expressions must appear in select list.",
+            "Getting analyzing error. Detail message: cannot combine SELECT DISTINCT with aggregate functions without GROUP BY.",
+        ).forEach { message ->
+            val error = SQLSyntaxErrorException(message, "42000", 1064)
+            assertThat(QueryFailureClassifier.isQueryError(error, DatasourceEngine.STARROCKS)).describedAs(message).isTrue()
+        }
+    }
+
+    @Test
+    fun `StarRocks analysis errors require a matching engine code state and complete diagnostic`() {
+        val header = "Getting analyzing error. Detail message: "
+        val detail = "ORDER BY position 2 is not in select list."
+        val message = header + detail
+        val error = SQLSyntaxErrorException(message, "42000", 1064)
+        assertThat(QueryFailureClassifier.isQueryError(error, DatasourceEngine.POSTGRESQL)).isFalse()
+        error.addSuppressed(SQLException("connection lost", "08006"))
+        listOf(
+            error,
+            SQLException(message, "HY000", 1064),
+            SQLException(message, "42000", 1105),
+            SQLException(detail, "42000", 1064),
+            SQLException("$message Storage failure.", "42000", 1064),
+            SQLException(header + "Column cannot be resolved.", "42000", 1064),
+        ).forEach { exception ->
+            assertThat(QueryFailureClassifier.isQueryError(exception, DatasourceEngine.STARROCKS)).isFalse()
+        }
+    }
+
+    @Test
     fun `known syntax and type failures are query errors`() {
         listOf("42601", "42804", "42846", "42883").forEach { state ->
             assertThat(QueryFailureClassifier.isQueryError(SQLException("invalid SQL", state), DatasourceEngine.POSTGRESQL)).isTrue()

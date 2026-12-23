@@ -20,6 +20,29 @@ internal object QueryFailureClassifier {
                 "Detail message: HLL, BITMAP, PERCENTILE and ARRAY, MAP, STRUCT type couldn't as Predicate\\.$",
         )
 
+    // Connector/J also reports 42000/1064 for unresolved columns. Match the complete diagnostic.
+    private val starRocksAnalysisError =
+        Regex("""Getting analyzing error(?: from line \d+, column \d+ to line \d+, column \d+)?\. Detail message: ([^\r\n]+)\.""")
+    private val invalidPosition = Regex("""(?:Group by|ORDER BY) position \d+ is not in select list""")
+    private val starRocksInputErrors =
+        setOf(
+            "WHERE clause cannot contain aggregations",
+            "WHERE clause cannot contain window function",
+            "WHERE clause cannot contain grouping",
+            "ORDER BY clause cannot contain subquery",
+            "for SELECT DISTINCT, ORDER BY expressions must appear in select list",
+            "cannot combine SELECT DISTINCT with aggregate functions without GROUP BY",
+        )
+
+    private fun isStarRocksInputError(
+        exception: SQLException,
+        message: String,
+    ): Boolean {
+        if (exception.sqlState != "42000" || exception.errorCode != 1064) return false
+        val detail = starRocksAnalysisError.matchEntire(message)?.groupValues?.get(1) ?: return false
+        return detail in starRocksInputErrors || invalidPosition.matches(detail)
+    }
+
     fun execute(
         statement: Statement,
         sql: String,
@@ -51,6 +74,8 @@ internal object QueryFailureClassifier {
         // Do not suppress the entire 42xxx class, SQLSyntaxErrorException, or storage errors.
         if (engine != DatasourceEngine.STARROCKS) return false
         val message = exception.message.orEmpty()
-        return starRocksSyntax.containsMatchIn(message) || starRocksTypeError.matches(message)
+        return starRocksSyntax.containsMatchIn(message) ||
+            starRocksTypeError.matches(message) ||
+            isStarRocksInputError(exception, message)
     }
 }

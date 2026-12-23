@@ -18,6 +18,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean
 import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.SQLException
+import java.sql.SQLSyntaxErrorException
 import java.sql.Statement
 
 @SpringBootTest(properties = ["dwarvenpick.query.simulate-fixture-queries=false"])
@@ -27,6 +28,18 @@ class QueryFailureMetricsIntegrationTests {
     @Autowired private lateinit var registry: MeterRegistry
 
     @MockitoBean private lateinit var pools: DatasourcePoolManager
+
+    @Test
+    fun `StarRocks invalid position remains failed in history and counts as a query error`() {
+        val message = "Getting analyzing error. Detail message: ORDER BY position 2 is not in select list."
+        verifyFailure(
+            "starrocks-position",
+            "select 1 order by 2",
+            listOf(SQLSyntaxErrorException(message, "42000", 1064)),
+            "query_error",
+            engine = DatasourceEngine.STARROCKS,
+        )
+    }
 
     @Test
     fun `syntax failures remain failed in history and use query error metric for single and continued scripts`() {
@@ -67,10 +80,10 @@ class QueryFailureMetricsIntegrationTests {
         errors: List<SQLException>,
         kind: String,
         cleanupFailure: String? = null,
+        engine: DatasourceEngine = if (cleanupFailure != null) DatasourceEngine.POSTGRESQL else DatasourceEngine.MYSQL,
     ) {
         val connection = mock(Connection::class.java)
         val statement = mock(Statement::class.java)
-        val engine = if (cleanupFailure != null) DatasourceEngine.POSTGRESQL else DatasourceEngine.MYSQL
         if (cleanupFailure != null) {
             `when`(statement.fetchSize).thenReturn(100)
             `when`(connection.autoCommit).thenReturn(false)
@@ -136,6 +149,6 @@ class QueryFailureMetricsIntegrationTests {
         val history = manager.listHistory("metrics-test", false, id, null, null, null, 10, null)
         assertThat(history.single().status).isEqualTo("FAILED")
         assertThat(history.single().executionId).isEqualTo(submitted.executionId)
-        assertThat(history.single().errorSummary).contains("syntax")
+        assertThat(history.single().errorSummary).contains(errors.first().message!!)
     }
 }
