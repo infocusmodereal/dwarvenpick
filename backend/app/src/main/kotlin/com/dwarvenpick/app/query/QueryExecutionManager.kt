@@ -21,6 +21,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.ResultSetMetaData
+import java.sql.SQLException
 import java.sql.Statement
 import java.time.Duration
 import java.time.Instant
@@ -93,9 +94,11 @@ private data class PendingQueryCompletion(
     val finalPage: QueryResultPageSnapshot? = null,
     val reason: String? = null,
     val failureKind: String = "none",
+    val failureSignal: String = "unknown",
 )
 
 private data class QueryExecutionRecord(
+    val submissionMode: QuerySubmissionMode,
     val executionId: String,
     val actor: String,
     val ipAddress: String?,
@@ -130,6 +133,7 @@ private data class QueryExecutionRecord(
     @Volatile var activeConnectionRequiresEviction: Boolean,
     @Volatile var activeConnection: Connection?,
     @Volatile var writeMayHaveRun: Boolean = false,
+    var openingConnection: Boolean = false,
     @Volatile var operationalCleanupFailed: Boolean = false,
     @Volatile var cancellationMessage: String? = null,
     @Volatile var cancellationPersisted: Boolean = false,
@@ -247,6 +251,7 @@ class QueryExecutionManager(
 
         val record =
             QueryExecutionRecord(
+                submissionMode = mode,
                 executionId = executionId,
                 actor = actor,
                 ipAddress = ipAddress,
@@ -805,6 +810,14 @@ class QueryExecutionManager(
                     sanitizeErrorMessage(exception.message ?: "Query execution failed."),
                     reason = "execution_error",
                     failureKind = failureKind,
+                    failureSignal =
+                        when {
+                            record.operationalCleanupFailed -> "cleanup"
+                            record.openingConnection -> "connection_open"
+                            exception is QueryInputException -> "query_input"
+                            exception is SQLException && exception.sqlState?.startsWith("08") == true -> "jdbc_connection"
+                            else -> "execution_error"
+                        },
                 )
             } finally {
                 closeRuntimeResources(record)
@@ -830,11 +843,13 @@ class QueryExecutionManager(
     }
 
     private fun executeSqlAgainstDatasource(record: QueryExecutionRecord) {
+        record.openingConnection = true
         val handle =
             datasourcePoolManager.openConnection(
                 datasourceId = record.datasourceId,
                 credentialProfile = record.credentialProfile,
             )
+        record.openingConnection = false
         record.activeConnectionHandle = handle
         record.activeConnection = handle.connection
 
@@ -1479,6 +1494,7 @@ class QueryExecutionManager(
         message: String,
         reason: String,
         failureKind: String = "operational",
+        failureSignal: String = reason,
     ): PendingQueryCompletion =
         PendingQueryCompletion(
             record.toRuntimeUpdate(
@@ -1489,6 +1505,7 @@ class QueryExecutionManager(
             ),
             reason = reason,
             failureKind = failureKind,
+            failureSignal = failureSignal,
         )
 
     private fun requestCancellation(
@@ -1529,7 +1546,7 @@ class QueryExecutionManager(
     }
 
     private fun persistCompletion(record: QueryExecutionRecord) {
-        val (completion, failureKind) =
+        val (completion, terminal) =
             synchronized(record.lifecycleLock) {
                 if (record.status.isTerminal) return
                 val pending =
@@ -1551,7 +1568,7 @@ class QueryExecutionManager(
                             queryExecutionStore.finish(failure.update, reason = failure.reason)
                         }
                     }
-                val failureKind = record.pendingCompletion?.failureKind ?: "none"
+                val terminal = record.pendingCompletion ?: pending
                 record.pendingCompletion = null
                 if (result == null) {
                     removeExecution(record.executionId)
@@ -1564,20 +1581,29 @@ class QueryExecutionManager(
                 record.message = persisted.message
                 record.completedAt = persisted.completedAt
                 record.status = persisted.status
-                persisted to failureKind
+                persisted to terminal
             }
 
         publishEvent(record, completion.errorSummary ?: completion.message)
         val outcome = completion.status.name.lowercase()
-        recordExecutionOutcomeMetric(record, outcome, if (completion.status == QueryExecutionStatus.FAILED) failureKind else "none")
-        val log = if (completion.status == QueryExecutionStatus.FAILED) logger.atWarn() else logger.atInfo()
+        val failed = completion.status == QueryExecutionStatus.FAILED
+        recordExecutionOutcomeMetric(record, outcome, if (failed) terminal.failureKind else "none")
+        val log = if (failed) logger.atWarn() else logger.atInfo()
+        val diagnostics =
+            if (failed) {
+                " failureKind=${terminal.failureKind} failureSignal=${terminal.failureSignal}"
+            } else {
+                ""
+            }
         log.log(
-            "query_execution {} executionId={} actor={} datasourceId={} rows={}",
+            "query_execution {} executionId={} actor={} datasourceId={} rows={} submissionMode={}{}",
             outcome,
             record.executionId,
             record.actor,
             record.datasourceId,
             completion.rowCount,
+            record.submissionMode,
+            diagnostics,
         )
     }
 
