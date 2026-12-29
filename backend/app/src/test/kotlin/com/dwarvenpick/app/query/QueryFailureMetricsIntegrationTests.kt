@@ -30,6 +30,21 @@ class QueryFailureMetricsIntegrationTests {
     @MockitoBean private lateinit var pools: DatasourcePoolManager
 
     @Test
+    fun `configured connection exposes zero counters before its first operational failure`() {
+        val id = "starrocks-warehouse"
+        val counters = registry.find("dwarvenpick.query.execution.total").tag("datasourceId", id).counters()
+        assertThat(counters.map { it.id.getTag("outcome") to it.id.getTag("failure_kind") })
+            .containsExactlyInAnyOrder(
+                "succeeded" to "none",
+                "canceled" to "none",
+                "failed" to "operational",
+                "failed" to "query_error",
+            )
+        assertThat(counters.all { it.count() == 0.0 }).isTrue()
+        verifyFailure(id, "select 1", listOf(SQLException("connection lost", "08006")), "operational", engine = DatasourceEngine.STARROCKS)
+    }
+
+    @Test
     fun `StarRocks invalid position remains failed in history and counts as a query error`() {
         val message = "Getting analyzing error. Detail message: ORDER BY position 2 is not in select list."
         verifyFailure(
@@ -135,17 +150,14 @@ class QueryFailureMetricsIntegrationTests {
                     ),
             )
         val deadline = System.nanoTime() + 5_000_000_000
-        while (registry.find("dwarvenpick.query.execution.total").tags("datasourceId", id, "outcome", "failed").counter() == null &&
-            System.nanoTime() < deadline
-        ) {
-            Thread.sleep(20)
-        }
-        val counter =
+        val search =
             registry
                 .find("dwarvenpick.query.execution.total")
                 .tags("datasourceId", id, "outcome", "failed", "failure_kind", kind)
-                .counter()
-        assertThat(counter?.count()).isEqualTo(1.0)
+        while ((search.counter()?.count() ?: 0.0) == 0.0 && System.nanoTime() < deadline) {
+            Thread.sleep(20)
+        }
+        assertThat(search.counter()?.count()).isEqualTo(1.0)
         val history = manager.listHistory("metrics-test", false, id, null, null, null, 10, null)
         assertThat(history.single().status).isEqualTo("FAILED")
         assertThat(history.single().executionId).isEqualTo(submitted.executionId)

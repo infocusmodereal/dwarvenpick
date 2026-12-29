@@ -1791,16 +1791,7 @@ class QueryExecutionManager(
         outcome: String,
         failureKind: String = "none",
     ) {
-        meterRegistry
-            .counter(
-                "dwarvenpick.query.execution.total",
-                "failure_kind",
-                failureKind,
-                "outcome",
-                outcome,
-                "datasourceId",
-                record.datasourceId,
-            ).increment()
+        meterRegistry.queryExecutionCounter(record.datasourceId, outcome, failureKind).increment()
 
         val startedAt = record.startedAt
         val completedAt = record.completedAt
