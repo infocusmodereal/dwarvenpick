@@ -9,11 +9,14 @@ import com.dwarvenpick.app.rbac.QueryAccessPolicy
 import io.micrometer.core.instrument.MeterRegistry
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import java.sql.Connection
 import java.sql.ResultSet
@@ -70,8 +73,53 @@ class QueryFailureMetricsIntegrationTests {
     }
 
     @Test
-    fun `syntax error followed by failed schema restore remains operational`() {
+    @ExtendWith(OutputCaptureExtension::class)
+    fun `syntax error followed by failed schema restore remains operational`(output: CapturedOutput) {
         verifyFailure("schema-restore", "select invalid", listOf(SQLException("syntax", "42601")), "operational", cleanupFailure = "schema")
+        assertThat(terminalFailures(output, 1).single()).contains("failureKind=operational failureSignal=cleanup")
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension::class)
+    fun `terminal log distinguishes acquisition from connection loss and query input without driver text`(output: CapturedOutput) {
+        val lost = SQLException("private-driver-detail", "08006")
+        verifyFailure(
+            "pool-error",
+            "select 1",
+            listOf(lost),
+            "operational",
+            opening = true,
+            mode = QuerySubmissionMode.READ_ONLY_STATEMENT,
+        )
+        verifyFailure("jdbc-error", "select 1", listOf(lost), "operational")
+        verifyFailure("input-error", "select invalid", listOf(SQLException("private-driver-detail", "42601")), "query_error")
+
+        val lines = terminalFailures(output, 3)
+        assertThat(lines).hasSize(3).noneMatch { it.contains("private-driver-detail") || it.contains("select invalid") }
+        assertThat(lines.single { it.contains("datasourceId=pool-error ") })
+            .contains("submissionMode=READ_ONLY_STATEMENT", "failureKind=operational failureSignal=connection_open")
+        assertThat(lines.single { it.contains("datasourceId=jdbc-error ") })
+            .contains("submissionMode=STANDARD", "failureKind=operational failureSignal=jdbc_connection")
+        assertThat(lines.single { it.contains("datasourceId=input-error ") })
+            .contains("failureKind=query_error failureSignal=query_input")
+    }
+
+    private fun terminalFailures(
+        output: CapturedOutput,
+        count: Int,
+    ): List<String> {
+        val deadline = System.nanoTime() + 5_000_000_000
+
+        fun failures() =
+            output.all
+                .lineSequence()
+                .filter { it.contains("query_execution failed ") }
+                .toList()
+
+        while (failures().size < count && System.nanoTime() < deadline) {
+            Thread.sleep(20)
+        }
+        return failures()
     }
 
     private fun verifyFailure(
@@ -81,6 +129,8 @@ class QueryFailureMetricsIntegrationTests {
         kind: String,
         cleanupFailure: String? = null,
         engine: DatasourceEngine = if (cleanupFailure != null) DatasourceEngine.POSTGRESQL else DatasourceEngine.MYSQL,
+        opening: Boolean = false,
+        mode: QuerySubmissionMode = QuerySubmissionMode.STANDARD,
     ) {
         val connection = mock(Connection::class.java)
         val statement = mock(Statement::class.java)
@@ -112,10 +162,15 @@ class QueryFailureMetricsIntegrationTests {
                 password = "test",
                 pool = PoolSettings(),
             )
-        `when`(pools.openConnection(id, "ro")).thenReturn(QueryConnectionHandle(spec, connection))
+        if (opening) {
+            `when`(pools.openConnection(id, "ro")).thenThrow(IllegalStateException(errors.first().message))
+        } else {
+            `when`(pools.openConnection(id, "ro")).thenReturn(QueryConnectionHandle(spec, connection))
+        }
         val submitted =
             manager.submitQuery(
                 actor = "metrics-test",
+                mode = mode,
                 ipAddress = null,
                 request =
                     QueryExecutionRequest(

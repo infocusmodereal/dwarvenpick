@@ -136,3 +136,27 @@ operational failures with invalid SQL volume. Retain a minimum eligible volume
 and sustained threshold appropriate to the deployment. Existing unfiltered
 queries still count every execution. Counter estimates are not audit counts,
 particularly when label combinations first appear between scrapes.
+
+### Investigating simultaneous query failures
+
+Group terminal `query_execution` logs by time, replica, connection and
+`submissionMode`. Count distinct execution IDs. One submission targets one
+connection, even for a multi-statement script. A single external job can submit
+multiple requests. The mode identifies the API path (`STANDARD`,
+`READ_ONLY_STATEMENT` or `SINGLE_STATEMENT`), not the caller or job.
+
+Failed executions include the same `failureKind` used for metrics and a
+`failureSignal` for investigation. Neither field contains driver text or SQL.
+
+| Signal | Interpretation |
+| --- | --- |
+| `connection_open` | Opening a connection failed. Check configuration, pool capacity and connectivity. |
+| `jdbc_connection` | A direct JDBC exception reported SQLState class 08 outside connection acquisition. |
+| `query_input` | The classifier recognized an input error. A possible write can still make the outcome operational. |
+| `cleanup` | Connection cleanup failed alongside an execution error. |
+| `network_blocked`, `network_unresolved`, `runtime_limit`, `queue_error` | The corresponding guard, runtime limit or queue operation failed. |
+| `execution_error`, `unknown` | No narrower signal is available. This can include mixed script failures. |
+
+Compare the same interval with scheduled job results, engine errors and
+availability before attributing a shared cause. A nearby successful check
+does not rule out a transient failure.
