@@ -25,6 +25,13 @@ class DatasourceRegistryRepository(
     private val tlsType = object : TypeReference<TlsSettings>() {}
     private val optionsType = object : TypeReference<Map<String, String>>() {}
 
+    fun listIds(): List<String> =
+        namedParameterJdbcTemplate.queryForList(
+            "SELECT datasource_id FROM managed_datasources",
+            emptyMap<String, Any>(),
+            String::class.java,
+        )
+
     fun list(): List<ManagedDatasourceRecord> =
         namedParameterJdbcTemplate.query(
             """

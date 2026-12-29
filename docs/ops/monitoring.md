@@ -41,6 +41,9 @@ If you use Prometheus Operator, create a `ServiceMonitor` that targets the backe
   - `dwarvenpick_query_remote_control_requests_total{action="cancel|kill"}`
   - `dwarvenpick_query_remote_control_latency_seconds{action="cancel|kill"}`
   - `dwarvenpick_query_execution_total{outcome=...,failure_kind="none|query_error|operational"}`
+    - Each replica registers four counters per configured datasource at startup. Success and cancellation use `none`. Failures use `operational` or `query_error`.
+    - Replicas check for new datasource IDs every minute. Refreshes preserve counts. Removed IDs stay registered until restart.
+    - Prometheus needs a baseline scrape before the first execution for `rate` and `increase` to include it. After startup, restart or changes to connections, use execution history to check events before that scrape. A first positive sample alone cannot establish when those events occurred.
   - `dwarvenpick_query_duration_seconds{outcome=...}`
   - `dwarvenpick_query_cancel_total`
   - `dwarvenpick_query_timeout_total`

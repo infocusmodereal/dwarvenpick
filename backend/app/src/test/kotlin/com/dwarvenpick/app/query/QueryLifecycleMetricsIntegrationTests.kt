@@ -54,6 +54,8 @@ class QueryLifecycleMetricsIntegrationTests {
         assertThat(response).contains("dwarvenpick_query_remote_control_oldest_age_seconds{action=\"cancel\"}")
         assertThat(response).contains("dwarvenpick_query_remote_control_requests_total{action=\"cancel\"}")
         assertThat(response).contains("dwarvenpick_query_remote_control_latency_seconds_count{action=\"cancel\"}")
-        assertThat(response).doesNotContain("executionId=", "actor=", "datasourceId=", "ownerInstanceId=")
+        assertThat(response).doesNotContain("executionId=", "actor=", "ownerInstanceId=")
+        val perDatasource = response.lineSequence().filter { it.contains("datasourceId=") }.toList()
+        assertThat(perDatasource).isNotEmpty().allMatch { it.startsWith("dwarvenpick_query_execution_total{") }
     }
 }
